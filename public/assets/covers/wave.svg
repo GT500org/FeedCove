@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 460">
+  <rect width="800" height="460" fill="#102033"/>
+  <path d="M40 250c40-70 40 70 80 0s40-70 80 0 40 70 80 0 40-70 80 0 40 70 80 0 40-70 80 0 40 70 80 0 40-70 80 0" fill="none" stroke="#8eb6ff" stroke-width="8" stroke-linecap="round"/>
+  <path d="M40 300c40-40 40 40 80 0s40-40 80 0 40 40 80 0 40-40 80 0 40 40 80 0 40-40 80 0 40 40 80 0 40-40 80 0" fill="none" stroke="#d5e4ff" stroke-width="3" stroke-linecap="round" opacity=".7"/>
+  <text x="48" y="86" fill="#e7eef8" font-family="Georgia, serif" font-size="36">Field note</text>
+</svg>

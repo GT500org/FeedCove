@@ -1,0 +1,30 @@
+# Example NGINX site for FeedCove.
+# Point the site at the public folder, never at the folder that contains it.
+# Change the domain, the root path, and the PHP-FPM socket to match the server.
+# Test with: nginx -t
+# Then reload NGINX.
+
+server {
+    listen 80;
+    server_name reader.example.com;
+    root /var/www/feedcove/public;
+    index index.php;
+
+    # OPML imports are small text files. 8 megabytes is plenty.
+    client_max_body_size 8m;
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location ~ \.php$ {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        # Debian/Ubuntu PHP 8.4. Change 8.4 if your PHP version is different.
+        fastcgi_pass unix:/run/php/php8.4-fpm.sock;
+    }
+
+    location ~ /\.(?!well-known) {
+        deny all;
+    }
+}

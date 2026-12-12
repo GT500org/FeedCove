@@ -1,6 +1,6 @@
 # FeedCove
 
-Version 1.0.1
+Version 1.0.2
 
 FeedCove is a web page you open in a browser to read news and blog posts from many sites in one place. Instead of visiting each site, you subscribe to its feed. A feed is a file the site publishes so a reader like FeedCove can collect new posts automatically. FeedCove understands the three common kinds of feed: RSS, Atom, and JSON Feed.
 

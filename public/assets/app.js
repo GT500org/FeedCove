@@ -1049,8 +1049,12 @@ async function refreshDue() {
   } catch (err) { toast(err.message, true); }
 }
 async function signOut() {
-  await api("POST", "/api/logout");
-  location.reload();
+  try {
+    await api("POST", "/api/logout");
+    location.reload();
+  } catch (err) {
+    toast(err.message, true);
+  }
 }
 async function newFolder() {
   const name = await ask("New folder", "Folder name");

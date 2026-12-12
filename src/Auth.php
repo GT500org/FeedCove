@@ -124,7 +124,7 @@ final class Auth
     public static function checkCsrf(): void
     {
         $expected = self::csrf();
-        $got = $_SERVER['HTTP_X_COVE_CSRF'] ?? '';
+        $got = $_SERVER['HTTP_X_FEEDCOVE_CSRF'] ?? $_SERVER['HTTP_X_COVE_CSRF'] ?? '';
         if (!is_string($expected) || !is_string($got) || $got === '' || !hash_equals($expected, $got)) {
             throw new CoveException('The page is out of date. Reload it and try again.', 403);
         }

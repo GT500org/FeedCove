@@ -994,11 +994,11 @@ final class Feeds
             if ($value === '') {
                 continue;
             }
-            if (mb_strlen($value) > 400) {
+            if (mb_strlen($value) > ($regex ? 200 : 400)) {
                 throw new CoveException('A rule condition is too long.');
             }
-            if ($regex && @preg_match('#' . str_replace('#', '\#', $value) . '#iu') === false) {
-                throw new CoveException('That regular expression is not valid. Uncheck the advanced option, or fix the pattern.');
+            if ($regex) {
+                cove_check_regex($value);
             }
             $conditions[] = ['field' => $field, 'op' => $op, 'value' => $value];
         }
@@ -1078,8 +1078,8 @@ final class Feeds
 
     public static function importOpml(int $userId, string $xml): array
     {
-        $dom = cove_dom($xml, false);
-        if (!$dom->documentElement || strtolower($dom->documentElement->nodeName) !== 'opml') {
+        $dom = cove_xml_document($xml);
+        if (strtolower($dom->documentElement->nodeName) !== 'opml') {
             throw new CoveException('That file is not an OPML subscription list.');
         }
         $createdFeeds = 0;
@@ -1094,13 +1094,19 @@ final class Feeds
             throw new CoveException('That OPML file has no subscriptions in it.');
         }
         $newIds = [];
-        $walk = function (DOMElement $node, ?int $folderId) use (&$walk, $userId, &$createdFeeds, &$createdFolders, &$newIds): void {
+        $walk = function (DOMElement $node, ?int $folderId, int $depth) use (&$walk, $userId, &$createdFeeds, &$createdFolders, &$newIds): void {
+            if ($depth > 12) {
+                return;
+            }
             foreach ($node->childNodes as $child) {
                 if (!$child instanceof DOMElement || strtolower($child->nodeName) !== 'outline') {
                     continue;
                 }
-                $xmlUrl = $child->getAttribute('xmlUrl');
+                $xmlUrl = trim($child->getAttribute('xmlUrl'));
                 if ($xmlUrl === '') {
+                    if ($createdFolders >= 400) {
+                        continue;
+                    }
                     $name = $child->getAttribute('title') ?: $child->getAttribute('text') ?: 'Folder';
                     $pos = (int)cove_db()->value('SELECT COALESCE(MAX(position), -1) FROM folders WHERE user_id = :u', ['u' => $userId]) + 1;
                     $id = cove_db()->insert('folders', [
@@ -1111,7 +1117,10 @@ final class Feeds
                         'created_at' => cove_now(),
                     ]);
                     $createdFolders++;
-                    $walk($child, $id);
+                    $walk($child, $id, $depth + 1);
+                    continue;
+                }
+                if ($createdFeeds >= 2000 || !cove_http_url($xmlUrl)) {
                     continue;
                 }
                 $exists = cove_db()->one('SELECT id FROM feeds WHERE user_id = :u AND url = :url AND deleted_at IS NULL', ['u' => $userId, 'url' => $xmlUrl]);
@@ -1119,13 +1128,14 @@ final class Feeds
                     continue;
                 }
                 $title = $child->getAttribute('title') ?: $child->getAttribute('text') ?: 'New feed';
+                $site = trim($child->getAttribute('htmlUrl'));
                 $pos = (int)cove_db()->value('SELECT COALESCE(MAX(position), -1) FROM feeds WHERE user_id = :u', ['u' => $userId]) + 1;
                 $id = cove_db()->insert('feeds', [
                     'user_id' => $userId,
                     'folder_id' => $folderId,
                     'title' => mb_substr($title, 0, 300),
                     'url' => $xmlUrl,
-                    'site_url' => $child->getAttribute('htmlUrl') ?: null,
+                    'site_url' => cove_http_url($site) ? $site : null,
                     'kind' => 'auto',
                     'description' => null,
                     'update_minutes' => null,
@@ -1143,7 +1153,7 @@ final class Feeds
                 $createdFeeds++;
             }
         };
-        $walk($body, null);
+        $walk($body, null, 0);
         $refreshed = 0;
         foreach (array_slice($newIds, 0, 3) as $id) {
             self::refreshFeed($userId, $id, true);

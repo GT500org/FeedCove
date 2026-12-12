@@ -1,5 +1,7 @@
 # Example NGINX site for FeedCove.
 # Point the site at the public folder, never at the folder that contains it.
+# The deny rules below are a second lock. They still refuse config.php, the
+# database, and the program folders if the root line is pointed one level too high.
 # Change the domain, the root path, and the PHP-FPM socket to match the server.
 # Test with: nginx -t
 # Then reload NGINX.
@@ -7,24 +9,39 @@
 server {
     listen 80;
     server_name reader.example.com;
+
+    # Only this folder is on the web.
     root /var/www/feedcove/public;
     index index.php;
 
-    # OPML imports are small text files. 8 megabytes is plenty.
+    # OPML and rules imports are small text files. 8 megabytes is plenty.
     client_max_body_size 8m;
+
+    # Private folders and the config file. Harmless when root is already public,
+    # and a hard stop when it is not.
+    location ^~ /src/ { deny all; }
+    location ^~ /bin/ { deny all; }
+    location ^~ /data/ { deny all; }
+    location ^~ /deploy/ { deny all; }
+    location = /config.php { deny all; }
+    location = /config.example.php { deny all; }
+
+    # Never download a database, a log, a backup, or a key, even from public/.
+    location ~* \.(sqlite|sqlite3|db|log|sql|bak|ini|env|lock|pem|key)$ { deny all; }
+
+    location ~ /\.(?!well-known) { deny all; }
 
     location / {
         try_files $uri $uri/ /index.php?$query_string;
     }
 
-    location ~ \.php$ {
+    # Run only the front controller. Any other PHP file is refused.
+    location = /index.php {
         include fastcgi_params;
         fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
         # Debian/Ubuntu PHP 8.4. Change 8.4 if your PHP version is different.
         fastcgi_pass unix:/run/php/php8.4-fpm.sock;
     }
 
-    location ~ /\.(?!well-known) {
-        deny all;
-    }
+    location ~ \.php$ { deny all; }
 }

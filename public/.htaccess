@@ -2,3 +2,13 @@ RewriteEngine On
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteRule ^ index.php [QSA,L]
+
+# The front controller is the only PHP file that should run.
+<Files "router.php">
+    Require all denied
+</Files>
+
+# A database, log, backup, or key must not be downloadable if it lands here.
+<FilesMatch "\.(sqlite|sqlite3|db|log|sql|bak|ini|env|lock|pem|key)$">
+    Require all denied
+</FilesMatch>

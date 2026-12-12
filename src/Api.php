@@ -907,14 +907,15 @@ final class Api
 
     private function automationIn(): void
     {
-        $raw = '';
-        if (!empty($_FILES['file']['tmp_name']) && is_uploaded_file($_FILES['file']['tmp_name'])) {
-            if ((int)($_FILES['file']['size'] ?? 0) > 1000000) {
-                throw new CoveException('That file is too large. Keep it under 1 MB.');
-            }
-            $raw = (string)file_get_contents($_FILES['file']['tmp_name']);
+        $raw = cove_uploaded_text('file', 1000000, 'That file is too large. Keep it under 1 MB.');
+        if ($raw !== '') {
+            $raw = preg_replace('/^\xEF\xBB\xBF/', '', $raw) ?? $raw;
         }
-        $data = json_decode($raw, true);
+        try {
+            $data = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            throw new CoveException('Choose a rules and filters file that FeedCove saved.');
+        }
         if (!is_array($data) || (!isset($data['rules']) && !isset($data['filters']))) {
             throw new CoveException('Choose a rules and filters file that FeedCove saved.');
         }
@@ -970,8 +971,8 @@ final class Api
                     throw new CoveException('The pattern is too long.');
                 }
                 $regex = !empty($filter['use_regex']);
-                if ($regex && @preg_match('#' . str_replace('#', '\#', $pattern) . '#iu') === false) {
-                    throw new CoveException('The regular expression is not valid.');
+                if ($regex) {
+                    cove_check_regex($pattern);
                 }
                 $field = (string)($filter['field'] ?? 'title');
                 if (!in_array($field, ['title', 'content', 'author', 'language', 'url'], true)) {
@@ -1035,15 +1036,13 @@ final class Api
 
     private function opmlIn(): void
     {
-        $xml = '';
-        if (!empty($_FILES['file']['tmp_name']) && is_uploaded_file($_FILES['file']['tmp_name'])) {
-            if (($_FILES['file']['size'] ?? 0) > 5000000) {
-                throw new CoveException('That file is too large.');
-            }
-            $xml = (string)file_get_contents($_FILES['file']['tmp_name']);
-        } else {
+        $xml = cove_uploaded_text('file', 5000000, 'That file is too large.');
+        if ($xml === '') {
             $b = cove_json_body();
             $xml = (string)($b['xml'] ?? '');
+            if (strlen($xml) > 5000000) {
+                throw new CoveException('That file is too large.');
+            }
         }
         if (trim($xml) === '') {
             throw new CoveException('Choose an OPML file first.');
@@ -1114,8 +1113,8 @@ final class Api
         if ($name === '' || $pattern === '') {
             throw new CoveException('A filter needs a name and a word or pattern.');
         }
-        if (!empty($b['use_regex']) && @preg_match('#' . str_replace('#', '\#', $pattern) . '#iu') === false) {
-            throw new CoveException('That regular expression is not valid.');
+        if (!empty($b['use_regex'])) {
+            cove_check_regex($pattern);
         }
         $mode = ($b['mode'] ?? '') === 'keep' ? 'keep' : 'remove';
         $field = (string)($b['field'] ?? 'title');

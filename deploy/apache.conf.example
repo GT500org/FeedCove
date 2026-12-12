@@ -1,5 +1,6 @@
 # Example Apache site for FeedCove.
 # DocumentRoot must be the public folder.
+# The parent directory is denied so config.php, data, src, and bin are not on the web.
 # Needs mod_rewrite, and PHP (mod_php or PHP-FPM).
 # public/.htaccess sends every address that is not a real file to index.php.
 # AllowOverride All is what lets that file work.
@@ -17,6 +18,9 @@
         Require all granted
         DirectoryIndex index.php
         Options -Indexes
+        <FilesMatch "\.(sqlite|sqlite3|db|log|sql|bak|ini|env|lock|pem|key)$">
+            Require all denied
+        </FilesMatch>
     </Directory>
 
     ErrorLog ${APACHE_LOG_DIR}/feedcove-error.log

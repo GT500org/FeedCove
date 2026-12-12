@@ -1,6 +1,6 @@
 # FeedCove
 
-Version 1.0
+Version 1.0.1
 
 FeedCove is a web page you open in a browser to read news and blog posts from many sites in one place. Instead of visiting each site, you subscribe to its feed. A feed is a file the site publishes so a reader like FeedCove can collect new posts automatically. FeedCove understands the three common kinds of feed: RSS, Atom, and JSON Feed.
 
@@ -98,32 +98,48 @@ NGINX does not run PHP by itself. It talks to a helper called PHP-FPM. The socke
 server {
     listen 80;
     server_name reader.example.com;
+
+    # Only this folder is on the web.
     root /var/www/feedcove/public;
     index index.php;
 
     client_max_body_size 8m;
 
+    # Private folders and the config file. A second lock if the root line is wrong.
+    location ^~ /src/ { deny all; }
+    location ^~ /bin/ { deny all; }
+    location ^~ /data/ { deny all; }
+    location ^~ /deploy/ { deny all; }
+    location = /config.php { deny all; }
+    location = /config.example.php { deny all; }
+
+    # Never download a database, a log, a backup, or a key.
+    location ~* \.(sqlite|sqlite3|db|log|sql|bak|ini|env|lock|pem|key)$ { deny all; }
+
+    location ~ /\.(?!well-known) { deny all; }
+
     location / {
         try_files $uri $uri/ /index.php?$query_string;
     }
 
-    location ~ \.php$ {
+    # Run only the front controller. Any other PHP file is refused.
+    location = /index.php {
         include fastcgi_params;
         fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
         fastcgi_pass unix:/run/php/php8.4-fpm.sock;
     }
 
-    location ~ /\.(?!well-known) {
-        deny all;
-    }
+    location ~ \.php$ { deny all; }
 }
 ```
 
 After you save that file, test it with `nginx -t` and reload NGINX. Point the domain at this server, then open it.
 
-Use HTTPS in front of this if anyone will sign in from the public internet. HTTPS is the encrypted version of the site, the one whose address starts with `https://`. Certbot is a common free way to turn the snippet above into an HTTPS site. FeedCove’s login cookie is marked so browsers do not send it from other sites, but a site without the padlock still lets anyone on the network read passwords.
+The `root` line is what keeps the private files off the web. It must be `/var/www/feedcove/public`, not `/var/www/feedcove`. The folder next to `public` holds `config.php` (the database password), `data` (the database file and logs), and `src` and `bin` (the program). Visitors should not be able to download any of those.
 
-Do not set the NGINX root to `/var/www/feedcove`. If you do, visitors can download `config.php` and the database.
+The lines that say `deny all` are a second lock, and you should leave them in. They refuse those folders and `config.php` even if the root is pointed one level too high. They also refuse a database file, a log, a backup, or a key if one is ever copied into `public`. Only `index.php` is allowed to run as PHP. A request for any other `.php` file is refused, so an uploaded file cannot be run as a program. FeedCove does not save uploads into the site. It reads an OPML file or a rules file in memory and then discards it.
+
+Use HTTPS in front of this if anyone will sign in from the public internet. HTTPS is the encrypted version of the site, the one whose address starts with `https://`. Certbot is a common free way to turn the snippet above into an HTTPS site. FeedCove’s login cookie is marked so browsers do not send it from other sites, but a site without the padlock still lets anyone on the network read passwords.
 
 ### Apache
 
@@ -136,25 +152,25 @@ A short example is in `deploy/apache.conf.example`. The usual shape is:
     ServerName reader.example.com
     DocumentRoot /var/www/feedcove/public
 
+    <Directory /var/www/feedcove>
+        Require all denied
+    </Directory>
+
     <Directory /var/www/feedcove/public>
         AllowOverride All
         Require all granted
         DirectoryIndex index.php
-    </Directory>
-
-    # Hide the rest of the project if it ever ends up under the web root.
-    <Directory /var/www/feedcove>
-        Require all denied
-    </Directory>
-    <Directory /var/www/feedcove/public>
-        Require all granted
+        Options -Indexes
+        <FilesMatch "\.(sqlite|sqlite3|db|log|sql|bak|ini|env|lock|pem|key)$">
+            Require all denied
+        </FilesMatch>
     </Directory>
 </VirtualHost>
 ```
 
 You need PHP wired into Apache (`mod_php`, or PHP-FPM through `proxy_fcgi`) and `AllowOverride All` so the rewrite rules in `public/.htaccess` run. `mod_rewrite` has to be switched on. If pretty addresses do not work and you only see the raw front page for every link, the rewrite module or `AllowOverride` is the first thing to check. The API calls all go to `/api/...` on the same site, so once the front page loads and can sign in, rewrites are working.
 
-The same warning as NGINX applies: `DocumentRoot` must be the `public` folder.
+The same warning as NGINX applies. `DocumentRoot` must be the `public` folder. The `<Directory /var/www/feedcove>` block with `Require all denied` is the second lock: it refuses `config.php`, `data`, `src`, and `bin` if they ever sit under the web root. `public/.htaccess` also refuses `router.php` and any database or log file that lands in `public`.
 
 ## Database
 
@@ -276,6 +292,8 @@ Passwords are stored with PHP’s password hashing. They are not kept as plain t
 FeedCove downloads feeds from the internet. By default it refuses addresses that point at your own network (such as `192.168.x.x` or `localhost`). That is to stop a subscribed link from being used to poke at machines that are not on the public internet. An administrator can allow private addresses in Settings if you really mean to follow a feed inside your own network. FeedCove still refuses the cloud metadata address (`169.254.169.254`) and similar link-local addresses.
 
 Article HTML is cleaned before it is shown. Scripts from a feed are removed. Embedded frames are only kept when they are YouTube or Vimeo.
+
+An imported OPML file, and the rules and filters file, are read in memory and not saved on disk. FeedCove refuses a file that is too large, that is not the text it expects, or that tries to pull in another file from inside the upload. A subscription address in an OPML file has to be a normal `http` or `https` link. Anything else, such as a link that points at a file on the server, is skipped.
 
 Registration can be turned off. Leave it off unless you want strangers to create accounts.
 

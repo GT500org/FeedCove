@@ -339,8 +339,108 @@ function cove_css_to_xpath(string $css): string
     return $xpath === '' ? './/*' : $xpath;
 }
 
+function cove_http_url(string $url): bool
+{
+    $url = trim($url);
+    if ($url === '' || strlen($url) > 2000) {
+        return false;
+    }
+    if (preg_match('/[\x00-\x1F\x7F]/', $url)) {
+        return false;
+    }
+    $parts = parse_url($url);
+    if (!$parts || empty($parts['scheme']) || empty($parts['host']) || isset($parts['user']) || isset($parts['pass'])) {
+        return false;
+    }
+    return in_array(strtolower((string)$parts['scheme']), ['http', 'https'], true);
+}
+
+function cove_uploaded_text(string $field, int $maxBytes, string $tooBig = 'That file is too large.'): string
+{
+    if (!isset($_FILES[$field]) || !is_array($_FILES[$field])) {
+        return '';
+    }
+    $file = $_FILES[$field];
+    foreach (['name', 'type', 'tmp_name', 'error', 'size'] as $key) {
+        if (isset($file[$key]) && is_array($file[$key])) {
+            throw new CoveException('Upload one file at a time.');
+        }
+    }
+    $err = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
+    if ($err === UPLOAD_ERR_NO_FILE) {
+        return '';
+    }
+    if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) {
+        throw new CoveException($tooBig);
+    }
+    if ($err !== UPLOAD_ERR_OK) {
+        throw new CoveException('The upload did not finish. Try it again.');
+    }
+    $tmp = (string)($file['tmp_name'] ?? '');
+    $name = (string)($file['name'] ?? '');
+    if ($tmp === '' || str_contains($tmp, "\0") || str_contains($name, "\0") || !is_uploaded_file($tmp)) {
+        throw new CoveException('That upload was not accepted.');
+    }
+    $size = filesize($tmp);
+    if ($size === false || $size > $maxBytes) {
+        throw new CoveException($tooBig);
+    }
+    if ($size < 1) {
+        throw new CoveException('That file is empty.');
+    }
+    $raw = file_get_contents($tmp, false, null, 0, $maxBytes + 1);
+    if (!is_string($raw) || strlen($raw) > $maxBytes) {
+        throw new CoveException($tooBig);
+    }
+    if (str_contains($raw, "\0")) {
+        throw new CoveException('That file is not a text file FeedCove can read.');
+    }
+    return $raw;
+}
+
+function cove_check_regex(string $pattern): void
+{
+    if (mb_strlen($pattern) > 200) {
+        throw new CoveException('That regular expression is too long.');
+    }
+    if (preg_match('/(?:\*|\+)\s*(?:\*|\+|\{)/', $pattern) || preg_match('/\([^()]{0,80}[+*][^()]{0,80}\)[+*{]/', $pattern)) {
+        throw new CoveException('That regular expression is too open-ended. Use a simpler pattern.');
+    }
+    if (@preg_match('#' . str_replace('#', '\#', $pattern) . '#iu', '') === false) {
+        throw new CoveException('That regular expression is not valid.');
+    }
+}
+function cove_block_external_entities(): void
+{
+    libxml_set_external_entity_loader(static function (?string $public, string $system, array $context) {
+        return null;
+    });
+}
+
+function cove_xml_document(string $xml, int $maxBytes = 5000000): DOMDocument
+{
+    if (strlen($xml) > $maxBytes) {
+        throw new CoveException('That file is too large.');
+    }
+    $xml = preg_replace('/^\xEF\xBB\xBF/', '', $xml) ?? $xml;
+    if (preg_match('/<!DOCTYPE|<!ENTITY/i', $xml)) {
+        throw new CoveException('That file is not a plain OPML subscription list.');
+    }
+    cove_block_external_entities();
+    $dom = new DOMDocument();
+    $prev = libxml_use_internal_errors(true);
+    $ok = $dom->loadXML($xml, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+    libxml_clear_errors();
+    libxml_use_internal_errors($prev);
+    if (!$ok || !$dom->documentElement) {
+        throw new CoveException('That file is not a plain OPML subscription list.');
+    }
+    return $dom;
+}
+
 function cove_dom(string $markup, bool $html): DOMDocument
 {
+    cove_block_external_entities();
     $dom = new DOMDocument();
     $prev = libxml_use_internal_errors(true);
     if ($html) {

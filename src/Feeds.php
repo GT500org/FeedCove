@@ -174,8 +174,8 @@ final class Feeds
                 if ($medium === 'audio' || str_starts_with($type, 'audio/')) {
                     $audio = [$u, $type];
                 }
-                if ($medium === 'video' || str_starts_with($type, 'video/')) {
-                    $video = [$u, $type];
+                if ($medium === 'video' || str_starts_with($type, 'video/') || ($video[0] === '' && self::looksLikeVideo($u))) {
+                    $video = [$u, $type !== '' ? $type : 'video/mp4'];
                 }
             }
             if ($local === 'enclosure') {
@@ -183,10 +183,17 @@ final class Feeds
                 $u = $node->getAttribute('url');
                 if (str_starts_with($type, 'audio/')) {
                     $audio = [$u, $type];
-                } elseif (str_starts_with($type, 'video/')) {
-                    $video = [$u, $type];
+                } elseif (str_starts_with($type, 'video/') || ($video[0] === '' && self::looksLikeVideo($u))) {
+                    $video = [$u, $type !== '' ? $type : 'video/mp4'];
                 } elseif ($image === '' && str_starts_with($type, 'image/')) {
                     $image = $u;
+                }
+            }
+            if ($local === 'link' && strtolower($node->getAttribute('rel')) === 'enclosure' && $video[0] === '') {
+                $type = strtolower($node->getAttribute('type'));
+                $u = $node->getAttribute('href');
+                if ($u !== '' && (str_starts_with($type, 'video/') || self::looksLikeVideo($u))) {
+                    $video = [$u, $type !== '' ? $type : 'video/mp4'];
                 }
             }
             if ($local === 'videoid' && $video[0] === '') {
@@ -210,6 +217,12 @@ final class Feeds
         $lang = $el->getAttribute('xml:lang') ?: $feedLang;
         if ($video[0] === '' && preg_match('#(?:youtube\.com/watch\?v=|youtu\.be/)([A-Za-z0-9_-]{6,})#', $link, $m)) {
             $video = [$link, 'video/youtube'];
+        }
+        if ($video[0] === '') {
+            $found = self::videoInHtml($content . ' ' . $summary);
+            if ($found !== '') {
+                $video = [$found, 'video/mp4'];
+            }
         }
         if ($guid === '') {
             $guid = $link !== '' ? $link : hash('sha256', $title . '|' . $published);
@@ -269,6 +282,8 @@ final class Feeds
                 }
                 if (str_starts_with($type, 'video/') && $video[0] === '') {
                     $video = [$u, $type];
+                } elseif ($video[0] === '' && self::looksLikeVideo($u)) {
+                    $video = [$u, 'video/mp4'];
                 }
             }
             $link = (string)($item['url'] ?? $item['external_url'] ?? '');
@@ -524,6 +539,48 @@ final class Feeds
             return $safe === '' ? '' : ' src="' . htmlspecialchars($safe, ENT_QUOTES | ENT_HTML5, 'UTF-8') . '"';
         }, $htmlOut) ?? $htmlOut;
         return $htmlOut;
+    }
+
+    public static function feedTitle(string $url): string
+    {
+        if (!cove_http_url($url)) {
+            throw new CoveException('That address is not one FeedCove can read.');
+        }
+        $res = cove_fetch($url, ['Accept: application/rss+xml, application/atom+xml, application/xml, text/xml, */*'], 12);
+        if (!$res['ok'] || $res['body'] === '') {
+            throw new CoveException($res['error'] !== '' ? $res['error'] : 'Could not download that feed.');
+        }
+        $parsed = self::parse($res['body'], $res['url']);
+        $title = trim((string)($parsed['title'] ?? ''));
+        if ($title === '' || $title === '(untitled)') {
+            throw new CoveException('That feed did not include a title.');
+        }
+        return $title;
+    }
+
+    private static function looksLikeVideo(string $url): bool
+    {
+        $path = strtolower((string)parse_url($url, PHP_URL_PATH));
+        return (bool)preg_match('/\.(mp4|webm|m4v|mov|ogv)$/', $path);
+    }
+
+    private static function videoInHtml(string $html): string
+    {
+        if (preg_match('#<(?:video|source)\b[^>]*\bsrc=["\']([^"\']+)["\']#i', $html, $m)) {
+            $url = html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            if (self::looksLikeVideo($url) || str_contains(strtolower($url), 'video.twimg.com')) {
+                return $url;
+            }
+        }
+        if (preg_match_all('#href=["\']([^"\']+)["\']#i', $html, $all)) {
+            foreach ($all[1] as $href) {
+                $url = html_entity_decode($href, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                if (self::looksLikeVideo($url)) {
+                    return $url;
+                }
+            }
+        }
+        return '';
     }
 
     public static function refreshFeed(int $userId, int $feedId, bool $force = true): array
@@ -1253,8 +1310,10 @@ final class Feeds
                 $createdFeeds++;
             }
         };
-        $walk($body, null, 0);
-        return ['feeds' => $createdFeeds, 'folders' => $createdFolders, 'refreshed' => 0];
+        return cove_db()->transaction(function () use ($walk, $body, &$createdFeeds, &$createdFolders) {
+            $walk($body, null, 0);
+            return ['feeds' => $createdFeeds, 'folders' => $createdFolders, 'refreshed' => 0];
+        });
     }
 
     public static function counts(int $userId): array

@@ -237,6 +237,91 @@ function cove_fetch(string $url, array $extraHeaders = [], int $timeout = 12): a
     return ['ok' => false, 'status' => 0, 'error' => 'The site redirected too many times.', 'body' => '', 'headers' => [], 'url' => $current];
 }
 
+function cove_stream(string $url, array $extraHeaders = []): never
+{
+    if (!function_exists('curl_init')) {
+        throw new CoveException('This PHP install is missing curl.');
+    }
+    $allowed = strtolower((string)parse_url($url, PHP_URL_HOST));
+    $current = $url;
+    for ($hop = 0; $hop < 4; $hop++) {
+        $host = strtolower((string)parse_url($current, PHP_URL_HOST));
+        if ($host === '' || $host !== $allowed) {
+            throw new CoveException('That video redirected somewhere FeedCove will not follow.');
+        }
+        $ips = cove_public_ips($current);
+        $parts = parse_url($current);
+        $scheme = strtolower((string)($parts['scheme'] ?? 'https'));
+        $port = (int)($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
+        $ip = $ips[0];
+        $resolveIp = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? '[' . $ip . ']' : $ip;
+        $headers = array_merge(['User-Agent: Mozilla/5.0'], $extraHeaders);
+        $range = (string)($_SERVER['HTTP_RANGE'] ?? '');
+        if (preg_match('/^bytes=\d*-\d*(,\d*-\d*)*$/', $range)) {
+            $headers[] = 'Range: ' . $range;
+        }
+        $status = 0;
+        $location = '';
+        $pass = [];
+        $sent = false;
+        $ch = curl_init($current);
+        curl_setopt_array($ch, [
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_TIMEOUT => 60,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_RESOLVE => [$host . ':' . $port . ':' . $resolveIp],
+            CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$status, &$location, &$pass): int {
+                if (preg_match('#^HTTP/\S+\s+(\d+)#', $line, $m)) {
+                    $status = (int)$m[1];
+                }
+                if (str_contains($line, ':')) {
+                    [$name, $value] = explode(':', $line, 2);
+                    $key = strtolower(trim($name));
+                    $value = trim($value);
+                    if ($key === 'location') {
+                        $location = $value;
+                    } elseif (in_array($key, ['content-type', 'content-length', 'content-range', 'accept-ranges'], true)) {
+                        $pass[$key] = $value;
+                    }
+                }
+                return strlen($line);
+            },
+            CURLOPT_WRITEFUNCTION => static function ($ch, string $data) use (&$status, &$pass, &$sent): int {
+                if (in_array($status, [301, 302, 303, 307, 308], true)) {
+                    return strlen($data);
+                }
+                if (!$sent) {
+                    http_response_code($status >= 200 && $status < 300 ? $status : 502);
+                    foreach ($pass as $key => $value) {
+                        header($key . ': ' . $value);
+                    }
+                    $sent = true;
+                }
+                echo $data;
+                return strlen($data);
+            },
+        ]);
+        $ok = curl_exec($ch);
+        $err = curl_error($ch);
+        curl_close($ch);
+        if (in_array($status, [301, 302, 303, 307, 308], true) && $location !== '') {
+            $next = cove_resolve_url($current, $location);
+            if ($next === '') {
+                throw new CoveException('That video redirected somewhere FeedCove will not follow.');
+            }
+            $current = $next;
+            continue;
+        }
+        if ($ok === false && !$sent) {
+            throw new CoveException($err !== '' ? 'Could not load that video. ' . $err : 'Could not load that video.');
+        }
+        exit;
+    }
+    throw new CoveException('That video redirected too many times.');
+}
+
 function cove_xpath_literal(string $s): string
 {
     if (!str_contains($s, "'")) {
@@ -480,6 +565,7 @@ const COVE_ALLOWED = [
     'hr' => [], 'table' => [], 'thead' => [], 'tbody' => [], 'tr' => [],
     'th' => ['colspan', 'rowspan'], 'td' => ['colspan', 'rowspan'],
     'audio' => ['src'], 'source' => ['src', 'type'],
+    'video' => ['src', 'poster'],
     'iframe' => ['src', 'title', 'allow', 'allowfullscreen'],
     'div' => [], 'span' => [], 'sub' => [], 'sup' => [],
 ];
@@ -556,8 +642,13 @@ function cove_sanitize_node(DOMNode $node, DOMDocument $out): ?DOMNode
             if ($val === '') {
                 continue;
             }
-        } elseif ($attr === 'src' && ($tag === 'audio' || $tag === 'source')) {
+        } elseif ($attr === 'src' && ($tag === 'audio' || $tag === 'source' || $tag === 'video')) {
             $val = cove_safe_url($val);
+            if ($val === '') {
+                continue;
+            }
+        } elseif ($attr === 'poster' && $tag === 'video') {
+            $val = cove_safe_url($val, true);
             if ($val === '') {
                 continue;
             }
@@ -575,9 +666,10 @@ function cove_sanitize_node(DOMNode $node, DOMDocument $out): ?DOMNode
         $el->setAttribute('rel', 'noopener noreferrer');
         $el->setAttribute('target', '_blank');
     }
-    if ($tag === 'audio') {
+    if ($tag === 'audio' || $tag === 'video') {
         $el->setAttribute('controls', 'controls');
-        $el->setAttribute('preload', 'none');
+        $el->setAttribute('preload', 'metadata');
+        $el->setAttribute('playsinline', 'playsinline');
     }
     if ($tag === 'iframe') {
         $el->setAttribute('allowfullscreen', 'allowfullscreen');

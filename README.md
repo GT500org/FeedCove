@@ -1,6 +1,6 @@
 # FeedCove
 
-Version 1.0.4
+Version 1.0.5
 
 FeedCove is a web page you open in a browser to read news and blog posts from many sites in one place. Instead of visiting each site, you subscribe to its feed. A feed is a file the site publishes so a reader like FeedCove can collect new posts automatically. FeedCove understands the three common kinds of feed: RSS, Atom, and JSON Feed.
 
@@ -31,7 +31,8 @@ The reading screen is three columns: the library, the list of stories, and the a
 - Duplicate detection, so the same story shared by more than one feed can be flagged or skipped.
 - A way to follow a site that has no feed, by telling FeedCove which part of the page is the article list. You point at it with a CSS selector or an XPath expression. Those are ways of naming a piece of a web page. If that sounds unfamiliar, stick to real feeds.
 - Audio playback for podcast episodes that include a sound file.
-- Video playback, including YouTube videos when the feed points at one.
+- Video playback, including YouTube videos and X posts from a FixupX or FxTwitter feed. X videos are loaded through FeedCove so the player is allowed to fetch them. After this update, open a feed and choose Update now once so older posts pick up their videos.
+- When you add a feed, leave the name blank and FeedCove uses the feed’s own title after the first download. The add dialog also has a button that fills the name in before you subscribe. If the address is empty, or the feed has no title, FeedCove tells you why.
 - A recycle bin. Deleted stories and removed feeds sit in Trash until you empty it or restore them. Settings also has a separate button that permanently deletes every feed and folder, and the stories that came from them, but only after a second warning where you type DELETE. Your account, rules, filters, and tags are left in place.
 - Seven built-in color themes: Harbor, Slate, Midnight, Abyss, Crimson, Iris, and Dusk. They use blues, grays, black, red, and blue-purple. There is no yellow or orange theme. There is also a custom theme: copy one of those as a starting point, then set your own colors. The custom colors are saved on your account.
 - A first-run setup page, notices inside the app, and a scheduled update job so feeds refresh even when nobody has the page open.
@@ -141,6 +142,8 @@ After you save that file, test it with `nginx -t` and reload NGINX. Point the do
 The `root` line is what keeps the private files off the web. It must be `/var/www/feedcove/public`, not `/var/www/feedcove`. The folder next to `public` holds `config.php` (the database password), `data` (the database file and logs), and `src` and `bin` (the program). Visitors should not be able to download any of those.
 
 The lines that say `deny all` are a second lock, and you should leave them in. They refuse those folders and `config.php` even if the root is pointed one level too high. They also refuse a database file, a log, a backup, or a key if one is ever copied into `public`. Only `index.php` is allowed to run as PHP. A request for any other `.php` file is refused, so an uploaded file cannot be run as a program. FeedCove does not save uploads into the site. It reads an OPML file or a rules file in memory and then discards it.
+
+If an action fails, FeedCove answers with a short message and the app shows that message. Do not turn on `fastcgi_intercept_errors` for this site. When that option is on, NGINX throws away FeedCove’s answer and shows its own “500 Internal Server Error” page, so you cannot see what actually went wrong.
 
 Use HTTPS in front of this if anyone will sign in from the public internet. HTTPS is the encrypted version of the site, the one whose address starts with `https://`. Certbot is a common free way to turn the snippet above into an HTTPS site. FeedCove’s login cookie is marked so browsers do not send it from other sites, but a site without the padlock still lets anyone on the network read passwords.
 

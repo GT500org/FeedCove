@@ -485,6 +485,11 @@ body.is-sorting, body.is-sorting * { cursor: grabbing !important; }
 .mode-card .story, .mode-magazine .story {
   border: 1px solid var(--line); border-radius: 14px; flex-direction: column; background: var(--reader);
 }
+.mode-card .story.is-selected, .mode-magazine .story.is-selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .mode-card .thumb, .mode-magazine .thumb { width: 100%; height: 140px; order: -1; }
 .mode-magazine .story:first-child { grid-column: 1 / -1; }
 .mode-magazine .story:first-child .thumb { height: 220px; }

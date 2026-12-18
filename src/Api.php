@@ -39,11 +39,14 @@ final class Api
             cove_out(['error' => $msg], 400);
         } catch (Throwable $e) {
             cove_log($e::class . ' ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
-            $payload = ['error' => 'Something went wrong on the server.'];
-            if (cove_debug()) {
-                $payload['detail'] = $e->getMessage();
+            $detail = trim($e->getMessage());
+            if ($detail === '') {
+                $detail = 'Something went wrong on the server.';
             }
-            cove_out($payload, 500);
+            if (strlen($detail) > 240) {
+                $detail = substr($detail, 0, 240);
+            }
+            cove_out(['error' => $detail], 400);
         }
     }
 
@@ -85,6 +88,12 @@ final class Api
         }
         if ($method === 'POST' && preg_match('#^/api/articles/(\d+)/tags$#', $path, $m)) {
             $this->articleTag((int)$m[1]);
+        }
+        if ($method === 'POST' && $path === '/api/feeds/title') {
+            $this->feedTitle();
+        }
+        if ($method === 'GET' && $path === '/api/media') {
+            $this->media();
         }
         if ($method === 'POST' && $path === '/api/feeds') {
             $this->createFeed();
@@ -676,6 +685,27 @@ final class Api
         cove_out(['ok' => true, 'tags' => $this->tagsFor([$id])[$id] ?? []] + Feeds::counts((int)$this->user['id']));
     }
 
+    private function feedTitle(): void
+    {
+        $b = cove_json_body();
+        $url = trim((string)($b['url'] ?? ''));
+        if ($url === '') {
+            throw new CoveException('Paste a feed address first.');
+        }
+        $url = Feeds::resolveSubscriptionUrl($url);
+        cove_out(['title' => Feeds::feedTitle($url), 'url' => $url]);
+    }
+
+    private function media(): void
+    {
+        $url = trim((string)($_GET['u'] ?? ''));
+        $host = strtolower((string)parse_url($url, PHP_URL_HOST));
+        if (!preg_match('#^https://#i', $url) || $host !== 'video.twimg.com') {
+            throw new CoveException('That video address is not allowed.');
+        }
+        cove_stream($url, ['Referer: https://x.com/', 'Origin: https://x.com']);
+    }
+
     private function createFeed(): void
     {
         $b = cove_json_body();
@@ -1074,7 +1104,14 @@ final class Api
         if (trim($xml) === '') {
             throw new CoveException('Choose an OPML file first.');
         }
-        $res = Feeds::importOpml((int)$this->user['id'], $xml);
+        try {
+            $res = Feeds::importOpml((int)$this->user['id'], $xml);
+        } catch (CoveException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            cove_log('opml ' . $e->getMessage());
+            throw new CoveException('The subscription list could not be saved. ' . $e->getMessage());
+        }
         cove_out([
             'ok' => true,
             'imported_feeds' => $res['feeds'],

@@ -899,8 +899,27 @@ function storyEl(a) {
   return wrap;
 }
 
+function videoOf(a) {
+  let url = String(a.video_url || "");
+  let type = String(a.video_type || "");
+  if (!url) {
+    const html = String(a.content || "");
+    const tag = html.match(/<(?:video|source)\b[^>]*\bsrc="([^"]+)"/i);
+    const link = html.match(/href="(https?:\/\/[^"]+\.(?:mp4|webm|m4v)(?:\?[^"]*)?)"/i);
+    url = (tag && tag[1]) || (link && link[1]) || "";
+    url = url.replaceAll("&", "&");
+  }
+  if (!url) return { url: "", src: "", type: "" };
+  if (!type) type = /\.webm(\?|#|$)/i.test(url) ? "video/webm" : "video/mp4";
+  let host = "";
+  try { host = new URL(url).hostname.toLowerCase(); } catch { host = ""; }
+  const src = host === "video.twimg.com" ? ("/api/media?u=" + encodeURIComponent(url)) : url;
+  return { url, src, type };
+}
+
 function articleInner(a) {
-  const yt = String(a.video_url || "").match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([\w-]{6,})/);
+  const found = videoOf(a);
+  const yt = String(found.url || "").match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([\w-]{6,})/);
   const media = [];
   if (a.audio_url) media.push(h("audio", { controls: true, preload: "none", src: a.audio_url }));
   if (yt) {
@@ -909,8 +928,10 @@ function articleInner(a) {
       title: a.title, allowfullscreen: true, loading: "lazy",
       allow: "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture",
     })]));
-  } else if (a.video_url) {
-    media.push(h("video", { controls: true, preload: "none", src: a.video_url }));
+  } else if (found.url) {
+    media.push(h("video", { controls: true, playsinline: true, preload: "metadata" }, [
+      h("source", { src: found.src, type: found.type || "video/mp4" }),
+    ]));
   }
   const showHero = state.mode !== "compact" && a.image && !String(a.content || "").includes(a.image);
   const body = h("div", { class: "reader-body" });
@@ -1191,7 +1212,10 @@ async function restoreFeed(id) {
 function addFeed(scrape = false) {
   const form = h("form", { onsubmit: submit }, [
     field("Address", h("input", { name: "url", type: "url", required: true, placeholder: "https://example.com/feed.xml" })),
-    field("Name (optional)", h("input", { name: "title" })),
+    field("Name (optional)", h("input", { name: "title", placeholder: "Leave blank to use the feed’s own title" })),
+    h("div", { class: "row" }, [
+      h("button", { class: "btn ghost", type: "button", onclick: (e) => { e.preventDefault(); pullTitle(); } }, ["Get title from feed"]),
+    ]),
     field("Folder", folderSelect()),
     field("Check for new stories", intervalSelect()),
     field("Stories to keep", keepSelect()),
@@ -1209,6 +1233,22 @@ function addFeed(scrape = false) {
   ]);
   form.append(scrapeBox, h("button", { class: "btn", type: "submit" }, ["Subscribe"]));
   modal("Add a subscription", form);
+  async function pullTitle() {
+    const url = form.querySelector('[name="url"]').value.trim();
+    if (!url) {
+      toast("Paste a feed address first.", true);
+      return;
+    }
+    try {
+      const data = await api("POST", "/api/feeds/title", { url });
+      if (!data.title) {
+        toast("That feed did not include a title.", true);
+        return;
+      }
+      form.querySelector('[name="title"]').value = data.title;
+      toast("Title filled in from the feed.");
+    } catch (err) { toast(err.message, true); }
+  }
   async function submit(e) {
     e.preventDefault();
     const fd = new FormData(form);

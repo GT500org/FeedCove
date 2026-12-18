@@ -1368,7 +1368,7 @@ final class Api
             }
             $data['email'] = $email;
         }
-        foreach (['theme' => ['harbor', 'slate', 'midnight', 'abyss', 'crimson', 'iris', 'dusk', 'custom'], 'list_mode' => ['list', 'compact', 'card', 'magazine', 'inline'], 'sort' => ['newest', 'oldest']] as $key => $allowed) {
+        foreach (['theme' => ['harbor', 'slate', 'midnight', 'abyss', 'crimson', 'iris', 'dusk', 'custom'], 'list_mode' => ['list', 'compact', 'card', 'magazine', 'inline'], 'sort' => ['newest', 'oldest'], 'font_size' => ['smaller', 'small', 'normal', 'large', 'larger']] as $key => $allowed) {
             if (isset($b[$key]) && in_array($b[$key], $allowed, true)) {
                 $data[$key] = $b[$key];
             }

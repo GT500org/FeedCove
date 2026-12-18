@@ -100,7 +100,7 @@ const state = {
   searches: [], removed: [], counts: {}, feedUnread: {}, tagCounts: {}, notes: 0,
   settings: {}, view: { kind: "unread", q: "" }, sort: "newest", mode: "list",
   articles: [], total: 0, selected: null, current: null, pane: "list",
-  collapsed: {}, site: "FeedCove", preview: false, demo: null, reg: false,
+  collapsed: {}, site: "FeedCove", preview: false, demo: null, reg: false, version: "",
   trashOpen: false, trashStories: [], trashStoryTotal: 0, trashLoaded: false,
 };
 let loadToken = 0;
@@ -210,6 +210,42 @@ function applyTheme(name, colors) {
     if (palette) localStorage.setItem("cove-custom", JSON.stringify(palette));
   } catch { /* ignore */ }
 }
+const FONT_SIZES = [
+  ["smaller", "Smaller", 14],
+  ["small", "Small", 18],
+  ["normal", "Normal", 22],
+  ["large", "Large", 28],
+  ["larger", "Larger", 34],
+];
+function applyFont(size) {
+  const id = FONT_SIZES.some(([key]) => key === size) ? size : "normal";
+  document.documentElement.setAttribute("data-font", id);
+}
+function fontSizeButtons() {
+  const current = state.user?.font_size || "normal";
+  return h("div", { class: "font-sizes", role: "group", "aria-label": "Text size" }, FONT_SIZES.map(([id, label, px]) => h("button", {
+    type: "button",
+    class: "font-size-btn" + (current === id ? " on" : ""),
+    "data-size": id,
+    title: label,
+    "aria-label": label + " text",
+    onclick: () => setFontSize(id),
+  }, [
+    h("span", { class: "font-size-a", style: "font-size:" + px + "px" }, ["A"]),
+    h("span", { class: "font-size-label" }, [label]),
+  ])));
+}
+async function setFontSize(id) {
+  applyFont(id);
+  if (state.user) state.user.font_size = id;
+  document.querySelectorAll(".font-size-btn").forEach((btn) => btn.classList.toggle("on", btn.dataset.size === id));
+  try {
+    const data = await api("PATCH", "/api/me", { font_size: id });
+    state.user = data.user;
+    applyFont(state.user.font_size);
+    repaintSettings?.();
+  } catch (err) { toast(err.message, true); }
+}
 function ago(sql) {
   if (!sql) return "";
   const t = Date.parse(String(sql).replace(" ", "T") + "Z");
@@ -219,7 +255,35 @@ function ago(sql) {
   if (s < 3600) return Math.round(s / 60) + "m";
   if (s < 86400) return Math.round(s / 3600) + "h";
   if (s < 86400 * 14) return Math.round(s / 86400) + "d";
-  return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+function storyStamp(sql) {
+  if (!sql) return null;
+  const raw = String(sql);
+  const t = Date.parse(raw.includes("T") ? raw : raw.replace(" ", "T") + "Z");
+  return Number.isNaN(t) ? null : t;
+}
+function storyGroup(sql) {
+  const t = storyStamp(sql);
+  if (t == null) return { key: "older", label: "Older" };
+  const when = new Date(t);
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startStory = new Date(when.getFullYear(), when.getMonth(), when.getDate()).getTime();
+  let age = Math.round((startToday - startStory) / 86400000);
+  if (age < 0) age = 0;
+  if (age <= 6) {
+    return { key: "day-" + startStory, label: when.toLocaleDateString(undefined, { weekday: "long" }) };
+  }
+  const mondayOffset = (now.getDay() + 6) % 7;
+  const thisWeek = startToday - mondayOffset * 86400000;
+  const lastWeek = thisWeek - 7 * 86400000;
+  if (startStory >= lastWeek && startStory < thisWeek) return { key: "last-week", label: "Last Week" };
+  const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  if (startStory >= thisMonth) return { key: "this-month", label: "This Month" };
+  const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime();
+  if (startStory >= lastMonth) return { key: "last-month", label: "Last Month" };
+  return { key: "older", label: "Older" };
 }
 function hue(str) {
   let n = 0;
@@ -247,6 +311,7 @@ function adopt(data) {
     state.sort = state.user.sort || "newest";
     state.mode = state.user.list_mode || "list";
     applyTheme(state.user.theme || "harbor", state.user.theme_colors);
+    applyFont(state.user.font_size || "normal");
   }
 }
 function unreadOf(feedId) { return Number(state.feedUnread[feedId] || state.feedUnread[String(feedId)] || 0); }
@@ -323,6 +388,18 @@ function confirmBox(title, text, ok = "Delete") {
   });
 }
 
+function paintVersion() {
+  if (!state.version) return;
+  const host = document.getElementById("window") || document.body;
+  let tag = document.getElementById("cove-version");
+  if (!tag) {
+    tag = document.createElement("div");
+    tag.id = "cove-version";
+    tag.className = "version-tag";
+  }
+  tag.textContent = state.version;
+  host.append(tag);
+}
 async function boot() {
   try {
     const session = await api("GET", "/api/session");
@@ -330,6 +407,8 @@ async function boot() {
     state.preview = !!session.preview;
     state.demo = session.demo || null;
     state.reg = !!session.registration_enabled;
+    state.version = session.version || "";
+    paintVersion();
     if (!session.installed) return renderSetup();
     if (!session.user) return renderAuth();
     state.user = session.user;
@@ -503,6 +582,7 @@ function renderApp() {
   document.getElementById("app").replaceChildren(app);
   document.getElementById("stories")?.addEventListener("scroll", syncInlineTop);
   renderChrome();
+  paintVersion();
 }
 
 function setPane(name) {
@@ -955,7 +1035,16 @@ function renderList() {
     syncInlineTop();
     return;
   }
-  const nodes = state.articles.map((a) => storyEl(a));
+  const nodes = [];
+  let prev = "";
+  for (const a of state.articles) {
+    const group = storyGroup(a.published_at);
+    if (group.key !== prev) {
+      nodes.push(h("div", { class: "day-sep", role: "separator" }, [group.label]));
+      prev = group.key;
+    }
+    nodes.push(storyEl(a));
+  }
   if (state.articles.length < state.total) {
     nodes.push(h("div", { class: "more-row" }, [h("button", { class: "btn ghost", onclick: () => loadArticles(true, false) }, ["Show more"])]));
   }
@@ -1695,51 +1784,64 @@ function paneLook() {
   const from = h("select", {}, Object.keys(THEME_TOKENS).map((id) => h("option", { value: id }, [THEME_NAMES[id]])));
   const colors = currentColors();
   return h("div", {}, [
-    h("p", { class: "hint" }, ["Harbor is the calm blue default. The others are gray, black, red, and blue-purple, in light and dark. Custom is yours."]),
-    h("p", { class: "hint" }, ["Drag the lines between the columns to change their width. The story list starts a bit wider than the library, and all three grow with the window. This browser remembers the widths."]),
-    h("div", { class: "themes" }, [...Object.keys(THEMES), "custom"].map(card)),
-    h("h3", {}, ["Custom colors"]),
-    h("p", { class: "hint" }, ["Copy a theme to start, then change any color. Those choices are saved on your account. Picking a built-in theme again leaves your custom colors stored, so you can come back to them."]),
-    h("div", { class: "row" }, [
-      from,
-      h("button", { class: "btn ghost", type: "button", onclick: async () => {
-        const next = Object.assign({}, THEME_TOKENS[from.value] || THEME_TOKENS.harbor);
-        state.user.theme_colors = next;
-        state.user.theme = "custom";
-        applyTheme("custom", next);
-        try {
-          const data = await api("PATCH", "/api/me", { theme: "custom", theme_colors: next });
-          state.user = data.user;
-          repaintSettings?.();
-        } catch (err) { toast(err.message, true); }
-      } }, ["Copy these colors"]),
+    h("div", { class: "set-block" }, [
+      h("h3", {}, ["Text size"]),
+      h("p", { class: "hint" }, ["This changes the size of the text everywhere in FeedCove, and it is saved on your account."]),
+      fontSizeButtons(),
     ]),
-    h("div", { class: "color-grid" }, THEME_KEYS.map(([key, label]) => h("label", {}, [
-      h("input", {
-        type: "color",
-        value: /^#[0-9a-f]{6}$/i.test(colors[key] || "") ? colors[key] : "#000000",
-        "aria-label": label,
-        oninput: (e) => {
-          const next = currentColors();
-          next[key] = e.target.value;
+    h("div", { class: "set-block" }, [
+      h("h3", {}, ["Theme"]),
+      h("p", { class: "hint" }, ["Harbor is the calm blue default. The others are gray, black, red, and blue-purple, in light and dark. Custom is yours."]),
+      h("p", { class: "hint" }, ["Drag the lines between the columns to change their width. The story list starts a bit wider than the library, and all three grow with the window. This browser remembers the widths."]),
+      h("div", { class: "themes" }, [...Object.keys(THEMES), "custom"].map(card)),
+    ]),
+    h("div", { class: "set-block" }, [
+      h("h3", {}, ["Custom colors"]),
+      h("p", { class: "hint" }, ["Copy a theme to start, then change any color. Those choices are saved on your account. Picking a built-in theme again leaves your custom colors stored, so you can come back to them."]),
+      h("div", { class: "row" }, [
+        from,
+        h("button", { class: "btn ghost", type: "button", onclick: async () => {
+          const next = Object.assign({}, THEME_TOKENS[from.value] || THEME_TOKENS.harbor);
           state.user.theme_colors = next;
           state.user.theme = "custom";
           applyTheme("custom", next);
-          document.querySelectorAll(".theme-card").forEach((b) => b.classList.toggle("on", b.dataset.id === "custom"));
-          clearTimeout(paneLook._t);
-          paneLook._t = setTimeout(async () => {
-            try {
-              const data = await api("PATCH", "/api/me", { theme: "custom", theme_colors: next });
-              state.user = data.user;
-            } catch (err) { toast(err.message, true); }
-          }, 280);
-        },
-      }),
-      h("span", {}, [label]),
-    ]))),
-    h("label", { class: "check" }, [h("input", { type: "checkbox", checked: !!state.user.mark_read_on_open, onchange: (e) => api("PATCH", "/api/me", { mark_read_on_open: e.target.checked }).then(() => { state.user.mark_read_on_open = e.target.checked ? 1 : 0; }) }), h("span", {}, ["Mark a story read when I open it."])]),
-    h("label", { class: "check" }, [h("input", { type: "checkbox", checked: !!state.user.skip_duplicates, onchange: (e) => api("PATCH", "/api/me", { skip_duplicates: e.target.checked }).then(() => { state.user.skip_duplicates = e.target.checked ? 1 : 0; }) }), h("span", {}, ["Skip a new story if I already have the same link, or the same title inside one feed."])]),
-    h("p", { class: "hint" }, ["Keys: J and K move between stories. S stars. L saves for later. M toggles read. T trashes. R updates the current feed. / jumps to search. ? shows this list."]),
+          try {
+            const data = await api("PATCH", "/api/me", { theme: "custom", theme_colors: next });
+            state.user = data.user;
+            repaintSettings?.();
+          } catch (err) { toast(err.message, true); }
+        } }, ["Copy these colors"]),
+      ]),
+      h("div", { class: "color-grid" }, THEME_KEYS.map(([key, label]) => h("label", {}, [
+        h("input", {
+          type: "color",
+          value: /^#[0-9a-f]{6}$/i.test(colors[key] || "") ? colors[key] : "#000000",
+          "aria-label": label,
+          oninput: (e) => {
+            const next = currentColors();
+            next[key] = e.target.value;
+            state.user.theme_colors = next;
+            state.user.theme = "custom";
+            applyTheme("custom", next);
+            document.querySelectorAll(".theme-card").forEach((b) => b.classList.toggle("on", b.dataset.id === "custom"));
+            clearTimeout(paneLook._t);
+            paneLook._t = setTimeout(async () => {
+              try {
+                const data = await api("PATCH", "/api/me", { theme: "custom", theme_colors: next });
+                state.user = data.user;
+              } catch (err) { toast(err.message, true); }
+            }, 280);
+          },
+        }),
+        h("span", {}, [label]),
+      ]))),
+    ]),
+    h("div", { class: "set-block" }, [
+      h("h3", {}, ["Reading"]),
+      h("label", { class: "check" }, [h("input", { type: "checkbox", checked: !!state.user.mark_read_on_open, onchange: (e) => api("PATCH", "/api/me", { mark_read_on_open: e.target.checked }).then(() => { state.user.mark_read_on_open = e.target.checked ? 1 : 0; }) }), h("span", {}, ["Mark a story read when I open it."])]),
+      h("label", { class: "check" }, [h("input", { type: "checkbox", checked: !!state.user.skip_duplicates, onchange: (e) => api("PATCH", "/api/me", { skip_duplicates: e.target.checked }).then(() => { state.user.skip_duplicates = e.target.checked ? 1 : 0; }) }), h("span", {}, ["Skip a new story if I already have the same link, or the same title inside one feed."])]),
+      h("p", { class: "hint" }, ["Keys: J and K move between stories. S stars. L saves for later. M toggles read. T trashes. R updates the current feed. / jumps to search. ? shows this list."]),
+    ]),
   ]);
 }
 function paneAccount() {
@@ -1826,25 +1928,31 @@ function confirmWipeLibrary() {
 }
 function paneOpml() {
   return h("div", {}, [
-    h("p", { class: "hint" }, ["OPML is a file that lists subscriptions. Use it to move feeds into FeedCove, or to take them with you."]),
-    h("div", { class: "row" }, [
+    h("div", { class: "set-block" }, [
+      h("h3", {}, ["OPML Export"]),
+      h("p", { class: "hint" }, ["OPML is a file that lists subscriptions. Download yours to take them to another reader."]),
       h("a", { class: "btn", href: "/api/opml" }, ["Download my subscriptions"]),
     ]),
-    field("Import an OPML file", h("input", { type: "file", accept: ".opml,.xml,text/xml", onchange: async (e) => {
-      const file = e.target.files?.[0];
-      e.target.value = "";
-      if (!file) return;
-      try {
-        const data = await sendFileInPieces("/api/opml", file);
-        await reload();
-        toast("Imported " + data.imported_feeds + " feeds.");
-      } catch (err) { toast(err.message, true); }
-    } })),
-    h("p", { class: "hint" }, ["FeedCove saves the list, then checks new feeds on its own using each feed’s interval. The default interval is in Settings."]),
-    h("div", { class: "cardish" }, [
-      h("h3", {}, ["Delete every feed and folder"]),
-      h("p", { class: "hint" }, ["This removes your whole library: every folder, every feed, and the stories that came from them, including anything already in the trash. Your account, rules, filters, and tags stay. Nothing is deleted until you confirm on the next screen."]),
-      h("button", { class: "btn danger", type: "button", onclick: confirmWipeLibrary }, ["Delete all feeds and folders"]),
+    h("div", { class: "set-block" }, [
+      h("h3", {}, ["OPML Import"]),
+      h("p", { class: "hint" }, ["Bring a subscription list in from another reader. FeedCove adds those feeds, then checks them on its own using each feed’s interval."]),
+      h("input", { type: "file", accept: ".opml,.xml,text/xml", "aria-label": "OPML file", onchange: async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (!file) return;
+        try {
+          const data = await sendFileInPieces("/api/opml", file);
+          await reload();
+          toast("Imported " + data.imported_feeds + " feeds.");
+        } catch (err) { toast(err.message, true); }
+      } }),
+    ]),
+    h("div", { class: "set-block" }, [
+      h("div", { class: "cardish" }, [
+        h("h3", {}, ["Delete every feed and folder"]),
+        h("p", { class: "hint" }, ["This removes your whole library: every folder, every feed, and the stories that came from them, including anything already in the trash. Your account, rules, filters, and tags stay. Nothing is deleted until you confirm on the next screen."]),
+        h("button", { class: "btn danger", type: "button", onclick: confirmWipeLibrary }, ["Delete all feeds and folders"]),
+      ]),
     ]),
   ]);
 }

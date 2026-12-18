@@ -36,6 +36,7 @@ final class Auth
             'theme' => $row['theme'],
             'theme_colors' => self::themeColors($row['theme_colors'] ?? null),
             'list_mode' => $row['list_mode'],
+            'font_size' => $row['font_size'] ?? 'normal',
             'sort' => $row['sort'],
             'mark_read_on_open' => $row['mark_read_on_open'],
             'skip_duplicates' => $row['skip_duplicates'],

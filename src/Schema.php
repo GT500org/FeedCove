@@ -64,6 +64,7 @@ final class Schema
             theme {$str(32)} NOT NULL,
             theme_colors $text NULL,
             list_mode {$str(16)} NOT NULL,
+            font_size {$str(16)} NOT NULL DEFAULT 'normal',
             sort {$str(16)} NOT NULL,
             mark_read_on_open $flag NOT NULL DEFAULT 1,
             skip_duplicates $flag NOT NULL DEFAULT 1,
@@ -211,7 +212,7 @@ final class Schema
         self::migrate($db);
     }
 
-    public const VERSION = 3;
+    public const VERSION = 4;
 
     public static function migrate(Database $db): void
     {
@@ -243,6 +244,12 @@ final class Schema
             }
             self::remember($db, 3);
             cove_log('Database structure updated to version 3. Existing accounts and stories were kept.');
+            $current = 3;
+        }
+        if ($current < 4) {
+            self::addColumn($db, 'users', 'font_size', "TEXT NOT NULL DEFAULT 'normal'", "VARCHAR(16) NOT NULL DEFAULT 'normal'", "TEXT NOT NULL DEFAULT 'normal'", "NVARCHAR(16) NOT NULL DEFAULT 'normal'");
+            self::remember($db, 4);
+            cove_log('Database structure updated to version 4. Existing accounts and stories were kept.');
         }
     }
 

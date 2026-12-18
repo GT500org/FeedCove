@@ -483,6 +483,80 @@ function cove_uploaded_text(string $field, int $maxBytes, string $tooBig = 'That
     return $raw;
 }
 
+function cove_collect_parts(int $userId, string $kind, array $body, int $maxBytes): ?string
+{
+    $token = (string)($body['token'] ?? '');
+    $part = (int)($body['part'] ?? 0);
+    $parts = (int)($body['parts'] ?? 0);
+    $chunk = (string)($body['chunk'] ?? '');
+    if (!preg_match('/^[a-f0-9]{16}$/', $token)) {
+        throw new CoveException('The import id was not valid.');
+    }
+    if ($part < 1 || $parts < 1 || $part > $parts || $parts > 4000) {
+        throw new CoveException('The import was sent out of order.');
+    }
+    if (strlen($chunk) > 8000) {
+        throw new CoveException('One piece of the import was too large.');
+    }
+    if ($kind !== 'opml' && $kind !== 'rules') {
+        throw new CoveException('Unknown import.');
+    }
+    $base = COVE_ROOT . '/data/imports';
+    if (!is_dir($base) && !@mkdir($base, 0775, true)) {
+        $why = error_get_last()['message'] ?? 'the data folder is not writable';
+        throw new CoveException('FeedCove could not prepare the import. ' . $why);
+    }
+    foreach (glob($base . '/*', GLOB_ONLYDIR) ?: [] as $old) {
+        $mtime = @filemtime($old);
+        if ($mtime !== false && $mtime < time() - 3600) {
+            cove_wipe_import_dir($old);
+        }
+    }
+    $dir = $base . '/' . $userId . '-' . $kind . '-' . $token;
+    if (!is_dir($dir) && !@mkdir($dir, 0775, true)) {
+        $why = error_get_last()['message'] ?? 'the data folder is not writable';
+        throw new CoveException('FeedCove could not prepare the import. ' . $why);
+    }
+    if (file_put_contents($dir . '/' . $part, $chunk, LOCK_EX) === false) {
+        $why = error_get_last()['message'] ?? 'the data folder is not writable';
+        throw new CoveException('FeedCove could not store one piece of the import. ' . $why);
+    }
+    if ($part < $parts) {
+        return null;
+    }
+    $all = '';
+    try {
+        for ($i = 1; $i <= $parts; $i++) {
+            $piece = @file_get_contents($dir . '/' . $i);
+            if (!is_string($piece)) {
+                throw new CoveException('A piece of the import did not arrive. Try the file again.');
+            }
+            $all .= $piece;
+            if (strlen($all) > $maxBytes) {
+                throw new CoveException('That file is too large.');
+            }
+        }
+    } finally {
+        cove_wipe_import_dir($dir);
+    }
+    return $all;
+}
+
+function cove_wipe_import_dir(string $dir): void
+{
+    $base = realpath(COVE_ROOT . '/data/imports');
+    $target = realpath($dir);
+    if ($base === false || $target === false || !str_starts_with($target, $base . DIRECTORY_SEPARATOR)) {
+        return;
+    }
+    foreach (scandir($target) ?: [] as $name) {
+        if (preg_match('/^\d+$/', $name)) {
+            @unlink($target . DIRECTORY_SEPARATOR . $name);
+        }
+    }
+    @rmdir($target);
+}
+
 function cove_check_regex(string $pattern): void
 {
     if (mb_strlen($pattern) > 200) {

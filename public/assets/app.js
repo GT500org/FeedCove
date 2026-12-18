@@ -150,18 +150,35 @@ async function api(method, path, body, form = false) {
   let data = {};
   try { data = text ? JSON.parse(text) : {}; }
   catch {
-    const plain = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-    const hidden = /nginx|Internal Server Error/i.test(text);
-    data = {
-      ok: false,
-      error: hidden
-        ? "The web server replaced FeedCove’s answer with its own error page, so the reason was hidden. This version sends the reason in a normal response. If you still see this, look at data/cove.log on the server."
-        : (plain.slice(0, 300) || "Unexpected answer from the server."),
-    };
+    data = { ok: false, error: serverAnswer(res.status, text) };
   }
   if (data && data.ok === false) throw new Error(data.error || "The server could not do that.");
-  if (!res.ok) throw new Error((data && data.error) || "The server could not do that.");
+  if (!res.ok) throw new Error((data && data.error) || serverAnswer(res.status, text));
   return data;
+}
+function serverAnswer(status, text) {
+  const title = ((text.match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1] || "").replace(/\s+/g, " ").trim();
+  const head = ((text.match(/<h1[^>]*>([^<]*)<\/h1>/i) || [])[1] || "").replace(/\s+/g, " ").trim();
+  const plain = text.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  const named = [...new Set([title, head].filter(Boolean))];
+  let body = named.join(". ");
+  if (plain && !named.includes(plain)) body = body ? body + ". " + plain : plain;
+  body = body.slice(0, 500);
+  return "HTTP " + status + (body ? ": " + body : ": empty answer");
+}
+async function sendFileInPieces(path, file) {
+  const text = await file.text();
+  if (!text.trim()) throw new Error("That file is empty.");
+  const size = 3000;
+  const parts = Math.ceil(text.length / size);
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  const token = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  let last = null;
+  for (let i = 0; i < parts; i++) {
+    last = await api("POST", path, { token, part: i + 1, parts, chunk: text.slice(i * size, i * size + size) });
+  }
+  return last;
 }
 function lum(hex) {
   const n = parseInt(String(hex || "#000").slice(1), 16);
@@ -1734,10 +1751,8 @@ async function importAutomation(e) {
   const file = e.target.files?.[0];
   e.target.value = "";
   if (!file) return;
-  const fd = new FormData();
-  fd.append("file", file);
   try {
-    const data = await api("POST", "/api/rules-filters", fd, true);
+    const data = await sendFileInPieces("/api/rules-filters", file);
     await reload();
     const skipped = (data.skipped || []).length ? " Skipped: " + data.skipped.join(" ") : "";
     toast("Added " + data.rules + " rules and " + data.filters + " filters." + skipped, !!(data.skipped || []).length);
@@ -1782,11 +1797,10 @@ function paneOpml() {
     ]),
     field("Import an OPML file", h("input", { type: "file", accept: ".opml,.xml,text/xml", onchange: async (e) => {
       const file = e.target.files?.[0];
+      e.target.value = "";
       if (!file) return;
-      const fd = new FormData();
-      fd.append("file", file);
       try {
-        const data = await api("POST", "/api/opml", fd, true);
+        const data = await sendFileInPieces("/api/opml", file);
         await reload();
         toast("Imported " + data.imported_feeds + " feeds.");
       } catch (err) { toast(err.message, true); }

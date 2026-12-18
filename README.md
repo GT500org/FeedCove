@@ -1,6 +1,6 @@
 # FeedCove
 
-Version 1.0.7
+Version 1.0.8
 
 FeedCove is a web page you open in a browser to read news and blog posts from many sites in one place. Instead of visiting each site, you subscribe to its feed. A feed is a file the site publishes so a reader like FeedCove can collect new posts automatically. FeedCove understands the three common kinds of feed: RSS, Atom, and JSON Feed.
 
@@ -108,6 +108,7 @@ server {
     index index.php;
 
     client_max_body_size 8m;
+    client_body_buffer_size 1m;
 
     # Private folders and the config file. A second lock if the root line is wrong.
     location ^~ /src/ { deny all; }
@@ -123,16 +124,28 @@ server {
     location ~ /\.(?!well-known) { deny all; }
 
     location / {
-        try_files $uri $uri/ /index.php?$query_string;
+        try_files $uri $uri/ @feedcove;
     }
 
-    # Run only the front controller. Any other PHP file is refused.
-    location = /index.php {
+    # Pages that are not real files, including /api/opml, land here.
+    # A named location keeps the original address and the request body.
+    location @feedcove {
         include fastcgi_params;
-        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_param SCRIPT_FILENAME $document_root/index.php;
+        fastcgi_param SCRIPT_NAME /index.php;
+        fastcgi_intercept_errors off;
         fastcgi_pass unix:/run/php/php8.4-fpm.sock;
     }
 
+    location = /index.php {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root/index.php;
+        fastcgi_param SCRIPT_NAME /index.php;
+        fastcgi_intercept_errors off;
+        fastcgi_pass unix:/run/php/php8.4-fpm.sock;
+    }
+
+    # Run only the front controller. Any other PHP file is refused.
     location ~ \.php$ { deny all; }
 }
 ```
@@ -143,7 +156,7 @@ The `root` line is what keeps the private files off the web. It must be `/var/ww
 
 The lines that say `deny all` are a second lock, and you should leave them in. They refuse those folders and `config.php` even if the root is pointed one level too high. They also refuse a database file, a log, a backup, or a key if one is ever copied into `public`. Only `index.php` is allowed to run as PHP. A request for any other `.php` file is refused, so an uploaded file cannot be run as a program. FeedCove does not save uploads into the site. It reads an OPML file or a rules file in memory and then discards it.
 
-If an action fails, FeedCove answers with status 200 and the reason in the message, and the app shows that sentence. A status of 200 is what a page uses for a normal answer, so NGINX will not throw it away even if `fastcgi_intercept_errors` is on. A crash that kills PHP before it can answer is still written to `data/cove.log`.
+A subscription file is sent in small pieces, the same kind of request as the other buttons. The old upload was one larger request. With the previous NGINX example, NGINX answered 500 itself while handing that request to PHP, so PHP never got to send a reason. Turning off `fastcgi_intercept_errors` does not change an error NGINX creates on its own. The sample config above uses a named location so the request body reaches PHP. If an import still fails, the red message is the sentence PHP returned, including a database error when that is the cause.
 
 Use HTTPS in front of this if anyone will sign in from the public internet. HTTPS is the encrypted version of the site, the one whose address starts with `https://`. Certbot is a common free way to turn the snippet above into an HTTPS site. FeedCove’s login cookie is marked so browsers do not send it from other sites, but a site without the padlock still lets anyone on the network read passwords.
 

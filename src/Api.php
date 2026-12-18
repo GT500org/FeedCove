@@ -962,7 +962,15 @@ final class Api
 
     private function automationIn(): void
     {
-        $raw = cove_uploaded_text('file', 1000000, 'That file is too large. Keep it under 1 MB.');
+        $b = cove_json_body();
+        if (array_key_exists('chunk', $b)) {
+            $raw = cove_collect_parts((int)$this->user['id'], 'rules', $b, 1000000);
+            if ($raw === null) {
+                cove_out(['ok' => true, 'received' => (int)$b['part']]);
+            }
+        } else {
+            $raw = cove_uploaded_text('file', 1000000, 'That file is too large. Keep it under 1 MB.');
+        }
         if ($raw !== '') {
             $raw = preg_replace('/^\xEF\xBB\xBF/', '', $raw) ?? $raw;
         }
@@ -1091,12 +1099,19 @@ final class Api
 
     private function opmlIn(): void
     {
-        $xml = cove_uploaded_text('file', 5000000, 'That file is too large.');
-        if ($xml === '') {
-            $b = cove_json_body();
-            $xml = (string)($b['xml'] ?? '');
-            if (strlen($xml) > 5000000) {
-                throw new CoveException('That file is too large.');
+        $b = cove_json_body();
+        if (array_key_exists('chunk', $b)) {
+            $xml = cove_collect_parts((int)$this->user['id'], 'opml', $b, 5000000);
+            if ($xml === null) {
+                cove_out(['ok' => true, 'received' => (int)$b['part']]);
+            }
+        } else {
+            $xml = cove_uploaded_text('file', 5000000, 'That file is too large.');
+            if ($xml === '') {
+                $xml = (string)($b['xml'] ?? '');
+                if (strlen($xml) > 5000000) {
+                    throw new CoveException('That file is too large.');
+                }
             }
         }
         if (trim($xml) === '') {

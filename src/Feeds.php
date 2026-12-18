@@ -671,9 +671,17 @@ final class Feeds
         $rules = cove_db()->all('SELECT * FROM rules WHERE user_id = :u AND enabled = 1 ORDER BY position, id', ['u' => $userId]);
         $filters = cove_db()->all('SELECT * FROM filters WHERE user_id = :u AND enabled = 1', ['u' => $userId]);
         $fulltext = (int)$feed['fulltext'] === 1;
+        $limit = self::keepLimit($feed);
+        $items = $parsed['items'];
+        if ($limit > 0 && count($items) > $limit) {
+            usort($items, static function (array $a, array $b): int {
+                return strcmp((string)($b['published_at'] ?? ''), (string)($a['published_at'] ?? ''));
+            });
+            $items = array_slice($items, 0, $limit);
+        }
         $prepared = [];
         $fulltextBudget = 5;
-        foreach ($parsed['items'] as $item) {
+        foreach ($items as $item) {
             if ($fulltext && $fulltextBudget > 0 && $item['url'] && mb_strlen(strip_tags($item['content'])) < 420) {
                 $filled = self::tryFulltext((string)$item['url']);
                 if ($filled !== '') {
@@ -721,7 +729,10 @@ final class Feeds
                 $duplicate = false;
                 if ((int)$user['skip_duplicates'] === 1) {
                     if ($urlHash) {
-                        $dup = $db->one('SELECT id FROM articles WHERE user_id = :u AND url_hash = :h AND deleted_at IS NULL', ['u' => $userId, 'h' => $urlHash]);
+                        $dup = $db->one(
+                            'SELECT a.id FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.user_id = :u AND a.url_hash = :h AND a.deleted_at IS NULL AND f.deleted_at IS NULL',
+                            ['u' => $userId, 'h' => $urlHash]
+                        );
                         if ($dup) {
                             $skipped++;
                             continue;
@@ -736,7 +747,10 @@ final class Feeds
                         continue;
                     }
                 } elseif ($urlHash) {
-                    $dup = $db->one('SELECT id FROM articles WHERE user_id = :u AND url_hash = :h', ['u' => $userId, 'h' => $urlHash]);
+                    $dup = $db->one(
+                        'SELECT a.id FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.user_id = :u AND a.url_hash = :h AND a.deleted_at IS NULL AND f.deleted_at IS NULL',
+                        ['u' => $userId, 'h' => $urlHash]
+                    );
                     $duplicate = (bool)$dup;
                 }
                 $flags = $decision['flags'];
@@ -782,6 +796,7 @@ final class Feeds
                 }
                 $added++;
             }
+            self::pruneFeed($db, $userId, (int)$feed['id'], self::keepLimit($feed));
         });
         foreach ($forwards as $job) {
             $item = $job['item'];
@@ -798,6 +813,91 @@ final class Feeds
             }
         }
         return ['feed_id' => (int)$feed['id'], 'added' => $added, 'skipped' => $skipped, 'error' => ''];
+    }
+
+    public static function keepLimit(array $feed): int
+    {
+        if (array_key_exists('keep_count', $feed) && $feed['keep_count'] !== null && $feed['keep_count'] !== '') {
+            return max(0, (int)$feed['keep_count']);
+        }
+        return max(0, (int)(Settings::get('keep_articles', '40') ?? 40));
+    }
+
+    private static function pruneFeed(Database $db, int $userId, int $feedId, int $limit): void
+    {
+        if ($limit <= 0) {
+            return;
+        }
+        $rows = $db->all(
+            'SELECT id FROM articles WHERE user_id = :u AND feed_id = :f AND deleted_at IS NULL AND is_starred = 0 AND is_later = 0 ORDER BY published_at DESC, id DESC',
+            ['u' => $userId, 'f' => $feedId]
+        );
+        if (count($rows) <= $limit) {
+            return;
+        }
+        $ids = array_map(static fn(array $row): int => (int)$row['id'], array_slice($rows, $limit));
+        foreach (array_chunk($ids, 200) as $chunk) {
+            $in = implode(',', $chunk);
+            $db->exec('DELETE FROM article_tags WHERE article_id IN (' . $in . ')');
+            $db->exec('DELETE FROM articles WHERE user_id = :u AND id IN (' . $in . ')', ['u' => $userId]);
+        }
+    }
+
+    public static function resolveSubscriptionUrl(string $url): string
+    {
+        $url = trim($url);
+        $parts = parse_url($url);
+        if (!$parts || empty($parts['host'])) {
+            return $url;
+        }
+        $host = strtolower((string)$parts['host']);
+        if (str_starts_with($host, 'www.')) {
+            $host = substr($host, 4);
+        }
+        if (!in_array($host, ['youtube.com', 'm.youtube.com', 'music.youtube.com'], true)) {
+            return $url;
+        }
+        $path = (string)($parts['path'] ?? '/');
+        if (str_contains($path, '/feeds/videos.xml')) {
+            return $url;
+        }
+        if (preg_match('#/channel/(UC[0-9A-Za-z_-]{20,})#', $path, $m)) {
+            return 'https://www.youtube.com/feeds/videos.xml?channel_id=' . $m[1];
+        }
+        if (preg_match('#^/(@[^/]+)#', $path) || preg_match('#^/(?:c|user)/[^/]+#', $path)) {
+            return self::youtubeChannelFeed($url);
+        }
+        return $url;
+    }
+
+    public static function youtubeChannelIdFromHtml(string $html): string
+    {
+        $patterns = [
+            '#feeds/videos\.xml\?channel_id=(UC[0-9A-Za-z_-]{20,})#',
+            '#"channelId":"(UC[0-9A-Za-z_-]{20,})"#',
+            '#"externalId":"(UC[0-9A-Za-z_-]{20,})"#',
+            '#/channel/(UC[0-9A-Za-z_-]{20,})#',
+        ];
+        foreach ($patterns as $pattern) {
+            if (preg_match($pattern, $html, $m)) {
+                return $m[1];
+            }
+        }
+        return '';
+    }
+
+    private static function youtubeChannelFeed(string $url): string
+    {
+        $res = cove_fetch($url, [], 10);
+        if (!$res['ok'] || $res['body'] === '') {
+            $why = $res['error'] !== '' ? $res['error'] : 'The channel page did not answer.';
+            throw new CoveException('That looks like a YouTube channel, but FeedCove could not find its feed. ' . $why);
+        }
+        $id = self::youtubeChannelIdFromHtml($res['body']);
+        if ($id === '') {
+            throw new CoveException('That looks like a YouTube channel, but FeedCove could not find its feed within 10 seconds. Try the channel page again, or paste the feed address. It looks like youtube.com/feeds/videos.xml?channel_id=…');
+        }
+        return 'https://www.youtube.com/feeds/videos.xml?channel_id=' . $id;
     }
 
     private static function tryFulltext(string $url): string

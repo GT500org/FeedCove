@@ -354,6 +354,7 @@ final class Api
             'site_name' => Settings::get('site_name', 'FeedCove'),
             'registration_enabled' => Settings::get('registration_enabled', '0') === '1',
             'default_update_minutes' => (int)Settings::get('default_update_minutes', '60'),
+            'keep_articles' => (int)Settings::get('keep_articles', '40'),
             'allow_private_feeds' => Settings::get('allow_private_feeds', '0') === '1',
             'mail_from' => Settings::get('mail_from', 'cove@localhost'),
         ];
@@ -381,8 +382,9 @@ final class Api
                 'last_fetched_at' => $row['last_fetched_at'],
                 'last_error' => $row['last_error'],
                 'fulltext' => $row['fulltext'],
+                'keep_count' => $row['keep_count'],
                 'scrape' => $row['scrape_json'] ? json_decode((string)$row['scrape_json'], true) : null,
-            ], ['id', 'folder_id', 'update_minutes', 'position', 'fulltext']);
+            ], ['id', 'folder_id', 'update_minutes', 'position', 'fulltext', 'keep_count']);
         }
         return $out;
     }
@@ -682,6 +684,9 @@ final class Api
             throw new CoveException('Paste the address of a feed or a page.');
         }
         $kind = (($b['kind'] ?? 'auto') === 'scrape') ? 'scrape' : 'auto';
+        if ($kind !== 'scrape') {
+            $url = Feeds::resolveSubscriptionUrl($url);
+        }
         $scrape = null;
         if ($kind === 'scrape') {
             $scrape = [
@@ -704,6 +709,10 @@ final class Api
         if ($dup) {
             throw new CoveException('You already subscribe to that address.');
         }
+        $trashed = cove_db()->all('SELECT id FROM feeds WHERE user_id = :u AND url = :url AND deleted_at IS NOT NULL', ['u' => $uid, 'url' => $url]);
+        foreach ($trashed as $old) {
+            $this->purgeFeed((int)$old['id']);
+        }
         $folder = $this->nullableFolder($b['folder_id'] ?? null);
         $pos = (int)cove_db()->value('SELECT COALESCE(MAX(position), -1) FROM feeds WHERE user_id = :u', ['u' => $uid]) + 1;
         $minutes = $this->minutes($b['update_minutes'] ?? null);
@@ -723,11 +732,12 @@ final class Api
             'last_modified' => null,
             'scrape_json' => $scrape ? json_encode($scrape) : null,
             'fulltext' => !empty($b['fulltext']) ? 1 : 0,
+            'keep_count' => $this->keepCount($b['keep_count'] ?? null),
             'created_at' => cove_now(),
             'deleted_at' => null,
         ]);
         $refresh = Feeds::refreshFeed($uid, $id, true);
-        cove_out(['ok' => true, 'id' => $id, 'refresh' => $refresh, 'feeds' => $this->feedRows()] + Feeds::counts($uid));
+        cove_out(['ok' => true, 'id' => $id, 'url' => $url, 'refresh' => $refresh, 'feeds' => $this->feedRows()] + Feeds::counts($uid));
     }
 
     private function patchFeed(int $id): void
@@ -746,6 +756,9 @@ final class Api
         }
         if (array_key_exists('fulltext', $b)) {
             $data['fulltext'] = !empty($b['fulltext']) ? 1 : 0;
+        }
+        if (array_key_exists('keep_count', $b)) {
+            $data['keep_count'] = $this->keepCount($b['keep_count']);
         }
         if (isset($b['url'])) {
             $url = trim((string)$b['url']);
@@ -781,6 +794,7 @@ final class Api
         if ($arts) {
             $in = implode(',', array_map(static fn($r) => (int)$r['id'], $arts));
             cove_db()->exec("DELETE FROM article_tags WHERE article_id IN ($in)");
+            cove_db()->exec("DELETE FROM notifications WHERE article_id IN ($in)");
             cove_db()->exec('DELETE FROM articles WHERE feed_id = :f AND user_id = :u', ['f' => $id, 'u' => $uid]);
         }
         cove_db()->delete('feeds', ['id' => $id, 'user_id' => $uid]);
@@ -1526,6 +1540,16 @@ final class Api
             }
             Settings::set('default_update_minutes', (string)$m);
         }
+        if (isset($b['keep_articles'])) {
+            $keep = (int)$b['keep_articles'];
+            if ($keep < 0) {
+                $keep = 0;
+            }
+            if ($keep > 5000) {
+                $keep = 5000;
+            }
+            Settings::set('keep_articles', (string)$keep);
+        }
         if (array_key_exists('allow_private_feeds', $b)) {
             Settings::set('allow_private_feeds', !empty($b['allow_private_feeds']) ? '1' : '0');
         }
@@ -1588,6 +1612,21 @@ final class Api
         }
         if ($n > 10080) {
             $n = 10080;
+        }
+        return $n;
+    }
+
+    private function keepCount(mixed $value): ?int
+    {
+        if ($value === null || $value === '' || $value === 'default') {
+            return null;
+        }
+        $n = (int)$value;
+        if ($n < 0) {
+            $n = 0;
+        }
+        if ($n > 5000) {
+            $n = 5000;
         }
         return $n;
     }

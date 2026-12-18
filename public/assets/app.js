@@ -36,6 +36,16 @@ const MODES = [
   ["inline", "Inline", "The right column hides. The article opens under the story you click. Click that story again to close it."],
 ];
 const TAG_COLORS = ["#1f6feb", "#52627a", "#5b4dff", "#0f766e", "#7c3aed", "#be123c", "#167a45", "#1c2836"];
+const KEEPS = [
+  ["", "Use the site default"],
+  ["25", "25 stories"],
+  ["50", "50 stories"],
+  ["100", "100 stories"],
+  ["200", "200 stories"],
+  ["500", "500 stories"],
+  ["1000", "1,000 stories"],
+  ["0", "No limit"],
+];
 const INTERVALS = [
   [0, "Use the site default"],
   [15, "Every 15 minutes"],
@@ -535,6 +545,7 @@ function renderChrome() {
   if (reader && state.mode !== "inline") reader.className = readerFace();
   const win = document.getElementById("window");
   if (win) win.classList.toggle("layout-inline", state.mode === "inline");
+  applyPanels();
 }
 
 function feedsInside(id) {
@@ -1183,6 +1194,7 @@ function addFeed(scrape = false) {
     field("Name (optional)", h("input", { name: "title" })),
     field("Folder", folderSelect()),
     field("Check for new stories", intervalSelect()),
+    field("Stories to keep", keepSelect()),
     h("label", { class: "check" }, [h("input", { type: "checkbox", name: "fulltext" }), h("span", {}, ["When a feed only includes a short summary, download the full article too."])]),
     h("label", { class: "check" }, [h("input", { type: "checkbox", name: "scrape", checked: scrape, onchange: (e) => scrapeBox.hidden = !e.target.checked }), h("span", {}, ["This site has no feed. Collect stories from the page with selectors."])]),
   ]);
@@ -1204,12 +1216,18 @@ function addFeed(scrape = false) {
     body.kind = form.querySelector('[name="scrape"]').checked ? "scrape" : "auto";
     body.fulltext = form.querySelector('[name="fulltext"]').checked;
     body.folder_id = body.folder_id || null;
+    body.keep_count = body.keep_count === "" ? null : body.keep_count;
+    const typed = String(fd.get("url") || "");
     try {
       const data = await api("POST", "/api/feeds", body);
       closeModal();
       await reload();
       if (data.refresh?.error) toast(data.refresh.error, true);
-      else toast("Subscribed. " + (data.refresh?.added || 0) + " stories added.");
+      else {
+        let msg = "Subscribed. " + (data.refresh?.added || 0) + " stories loaded.";
+        if (data.url && typed && data.url !== typed) msg += " The YouTube channel feed is being used.";
+        toast(msg);
+      }
       if (data.id) openView({ kind: "feed", feed_id: data.id });
     } catch (err) { toast(err.message, true); }
   }
@@ -1223,6 +1241,78 @@ function intervalSelect(selected) {
   const s = h("select", { name: "update_minutes" });
   INTERVALS.forEach(([v, label]) => s.append(h("option", { value: v, selected: String(selected || 0) === String(v) }, [label])));
   return s;
+}
+function keepSelect(selected) {
+  const s = h("select", { name: "keep_count" });
+  const current = selected == null || selected === "" ? "" : String(selected);
+  KEEPS.forEach(([v, label]) => s.append(h("option", { value: v, selected: current === String(v) }, [label])));
+  return s;
+}
+function clampNum(n, a, b) {
+  return Math.max(a, Math.min(b, n));
+}
+function applyPanels() {
+  const win = document.getElementById("window");
+  if (!win) return;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem("cove-panels") || "null"); } catch { saved = null; }
+  const side = clampNum(Number(saved?.side) || 18, 14, 34);
+  const list = clampNum(Number(saved?.list) || 32, 22, 48);
+  win.style.setProperty("--side-w", side + "%");
+  win.style.setProperty("--list-w", list + "%");
+  let a = win.querySelector(".split-side");
+  let b = win.querySelector(".split-list");
+  if (!a) {
+    a = h("div", { class: "split split-side", title: "Drag to resize the library" });
+    b = h("div", { class: "split split-list", title: "Drag to resize the story list" });
+    a.addEventListener("pointerdown", (e) => startSplit(e, "side"));
+    b.addEventListener("pointerdown", (e) => startSplit(e, "list"));
+    win.append(a, b);
+  }
+  a.style.left = side + "%";
+  b.style.left = (side + list) + "%";
+  b.hidden = win.classList.contains("layout-inline");
+}
+function startSplit(e, which) {
+  if (e.button != null && e.button !== 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const win = document.getElementById("window");
+  const width = win.getBoundingClientRect().width || 1;
+  const side = parseFloat(win.style.getPropertyValue("--side-w")) || 18;
+  const list = parseFloat(win.style.getPropertyValue("--list-w")) || 32;
+  const startX = e.clientX;
+  const handle = e.currentTarget;
+  handle.classList.add("active");
+  handle.setPointerCapture?.(e.pointerId);
+  const move = (ev) => {
+    const dx = ((ev.clientX - startX) / width) * 100;
+    let nextSide = side;
+    let nextList = list;
+    if (which === "side") nextSide = clampNum(side + dx, 14, 34);
+    else nextList = clampNum(list + dx, 22, 48);
+    if (nextSide + nextList > 72) {
+      if (which === "side") nextList = Math.max(22, 72 - nextSide);
+      else nextList = 72 - nextSide;
+    }
+    win.style.setProperty("--side-w", nextSide + "%");
+    win.style.setProperty("--list-w", nextList + "%");
+    const a = win.querySelector(".split-side");
+    const b = win.querySelector(".split-list");
+    if (a) a.style.left = nextSide + "%";
+    if (b) b.style.left = (nextSide + nextList) + "%";
+  };
+  const up = () => {
+    handle.classList.remove("active");
+    handle.removeEventListener("pointermove", move);
+    handle.removeEventListener("pointerup", up);
+    localStorage.setItem("cove-panels", JSON.stringify({
+      side: parseFloat(win.style.getPropertyValue("--side-w")),
+      list: parseFloat(win.style.getPropertyValue("--list-w")),
+    }));
+  };
+  handle.addEventListener("pointermove", move);
+  handle.addEventListener("pointerup", up);
 }
 function feedMenu(feed) {
   const box = h("div", {}, [
@@ -1247,6 +1337,7 @@ function feedMenu(feed) {
     field("Name", h("input", { id: "fn", value: feed.title })),
     field("Folder", folderSelect(feed.folder_id)),
     field("How often to check", intervalSelect(feed.update_minutes || 0)),
+    field("Stories to keep", keepSelect(feed.keep_count)),
     h("label", { class: "check" }, [h("input", { id: "ff", type: "checkbox", checked: !!feed.fulltext }), h("span", {}, ["Download full articles when the feed is only a summary."])]),
     h("div", { class: "row" }, [
       h("button", { class: "btn", onclick: save }, ["Save"]),
@@ -1260,6 +1351,7 @@ function feedMenu(feed) {
         title: document.getElementById("fn").value,
         folder_id: box.querySelector('[name="folder_id"]').value || null,
         update_minutes: box.querySelector('[name="update_minutes"]').value,
+        keep_count: box.querySelector('[name="keep_count"]').value,
         fulltext: document.getElementById("ff").checked,
       });
       closeModal();
@@ -1377,6 +1469,7 @@ function paneLook() {
   const colors = currentColors();
   return h("div", {}, [
     h("p", { class: "hint" }, ["Harbor is the calm blue default. The others are gray, black, red, and blue-purple, in light and dark. Custom is yours."]),
+    h("p", { class: "hint" }, ["Drag the lines between the columns to change their width. The story list starts a bit wider than the library, and all three grow with the window. This browser remembers the widths."]),
     h("div", { class: "themes" }, [...Object.keys(THEMES), "custom"].map(card)),
     h("h3", {}, ["Custom colors"]),
     h("p", { class: "hint" }, ["Copy a theme to start, then change any color. Those choices are saved on your account. Picking a built-in theme again leaves your custom colors stored, so you can come back to them."]),
@@ -1691,6 +1784,7 @@ function paneAdmin() {
     h("form", { onsubmit: saveAdmin }, [
       field("Site name", h("input", { name: "site_name", value: s.site_name || "FeedCove" })),
       field("How often to check feeds, unless a feed has its own schedule (minutes)", h("input", { name: "default_update_minutes", type: "number", min: "5", value: s.default_update_minutes || 60 })),
+      field("Stories to keep for each feed, unless that feed has its own number. Use 0 for no limit.", h("input", { name: "keep_articles", type: "number", min: "0", max: "5000", value: s.keep_articles ?? 40 })),
       field("Email address FeedCove sends from", h("input", { name: "mail_from", value: s.mail_from || "" })),
       h("label", { class: "check" }, [h("input", { type: "checkbox", name: "registration_enabled", checked: !!s.registration_enabled }), h("span", {}, ["Let visitors create their own accounts."])]),
       h("label", { class: "check" }, [h("input", { type: "checkbox", name: "allow_private_feeds", checked: !!s.allow_private_feeds }), h("span", {}, ["Allow feeds on the home network (192.168…, 10…, and so on). Link-local and cloud metadata addresses stay blocked."])]),
@@ -1725,6 +1819,7 @@ function paneAdmin() {
       const data = await api("PATCH", "/api/admin/settings", {
         site_name: fd.get("site_name"),
         default_update_minutes: Number(fd.get("default_update_minutes")),
+        keep_articles: Number(fd.get("keep_articles")),
         mail_from: fd.get("mail_from"),
         registration_enabled: e.target.querySelector('[name="registration_enabled"]').checked,
         allow_private_feeds: e.target.querySelector('[name="allow_private_feeds"]').checked,

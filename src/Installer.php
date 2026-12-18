@@ -118,6 +118,7 @@ final class Installer
             self::sample($userId, !empty($in['preview']));
         }
         file_put_contents(COVE_ROOT . '/data/installed.lock', cove_now());
+        Schema::migrate($db);
     }
 
     private static function sample(int $userId, bool $preview): void

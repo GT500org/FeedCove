@@ -1,6 +1,6 @@
 # FeedCove
 
-Version 1.0.3
+Version 1.0.4
 
 FeedCove is a web page you open in a browser to read news and blog posts from many sites in one place. Instead of visiting each site, you subscribe to its feed. A feed is a file the site publishes so a reader like FeedCove can collect new posts automatically. FeedCove understands the three common kinds of feed: RSS, Atom, and JSON Feed.
 
@@ -38,7 +38,10 @@ The reading screen is three columns: the library, the list of stories, and the a
 - Optional public registration. The administrator can turn it off so only people they invite can join.
 - The administrator can create an account and have FeedCove email a random password. If email is not working on the server, the password is shown on screen once so it is not lost.
 - Each person can edit their own name, email, password, theme, and reading preferences. An administrator can set another person’s password by typing one, or make a random password and email it. If email is not working, the random password is shown on screen once so it is not lost.
-- A default “how often to check feeds” setting for the whole site, plus a different interval on any single feed.
+- A default “how often to check feeds” setting for the whole site, plus a different interval on any single feed. While the site is open, FeedCove checks feeds on that schedule by itself. A new subscription is downloaded as soon as you add it. A separate schedule is only needed when nobody has the site open.
+- A limit on how many stories to keep. The site has one default (40 until you change it). Any feed can use a different number, or no limit. Starred stories and ones saved for later are kept even when they are older than the limit. Unsubscribing and subscribing again starts that feed over, so stories already in the current feed file are loaded again.
+- You can drag the dividers between the library, the story list, and the article. The list starts wider than the library, and all three columns grow when the window does. The widths are remembered in that browser.
+- Pasting a YouTube channel address (a `/channel/…`, `/@name`, `/c/…`, or `/user/…` link) makes FeedCove look up that channel’s feed and subscribe to the feed address instead. If the channel page does not reveal a feed within 10 seconds, FeedCove says so and does not save a broken subscription.
 
 ## Requirements
 
@@ -202,7 +205,7 @@ Back up the SQLite file while the site is quiet, or use SQLite’s own `.backup`
 
 ## Keeping feeds up to date
 
-FeedCove checks feeds while you have it open. Each feed uses its own interval, or the site-wide default (60 minutes until you change it in Settings). You do not need a schedule for ordinary reading. Add one only if you want new stories collected while nobody has the site open, for example so a rule can email you overnight. You only need one of the two below. Every 15 minutes is a good pace.
+FeedCove checks feeds while you have it open. Each feed uses its own interval, or the site-wide default (60 minutes until you change it in Settings). Adding a feed downloads its current stories immediately, and later checks follow that interval. You do not need a schedule for ordinary reading. Add one only if you want new stories collected while nobody has the site open, for example so a rule can email you overnight. You only need one of the two below. Every 15 minutes is a good pace.
 
 The exact lines, with your secret key already filled in, are on the Administration page inside Settings. What follows is the same idea, so you can read it before you sign in.
 
@@ -299,7 +302,9 @@ Registration can be turned off. Leave it off unless you want strangers to create
 
 ## Updating and moving
 
-There is no separate upgrade program. Replace the `src`, `public`, and `bin` folders with the new copy, and leave `config.php` and `data` where they are. Then sign in and load the site once. If a future version needs a database change, that version’s notes will say so. This first release creates tables only during setup.
+There is no separate upgrade program. Replace the `src`, `public`, and `bin` folders with the new copy, and leave `config.php` and `data` where they are. Then open the site once, or let the scheduled check run. FeedCove looks at the database and, if it was created by an older version, updates the tables to the current structure. Accounts, subscriptions, stories, tags, rules, and filters stay. Nothing is wiped, and you do not type a migration command.
+
+If a future version needs a structure change, that change is applied the same way the first time the new code touches the database. You still only replace the program folders.
 
 To move the SQLite site to another machine, copy the whole FeedCove folder, including `config.php` and `data`, and point the new web server at `public` the same way.
 

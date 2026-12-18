@@ -107,6 +107,7 @@ final class Schema
             last_modified {$str(255)} NULL,
             scrape_json $text NULL,
             fulltext $flag NOT NULL DEFAULT 0,
+            keep_count INTEGER NULL,
             created_at $time NOT NULL,
             deleted_at $time NULL
         )");
@@ -206,30 +207,105 @@ final class Schema
 
     public static function ensure(Database $db): void
     {
-        $exists = false;
-        if ($db->driver === 'sqlite') {
-            foreach ($db->all('PRAGMA table_info(users)') as $col) {
-                if (($col['name'] ?? '') === 'theme_colors') {
-                    $exists = true;
-                }
-            }
-        } else {
-            try {
-                $db->pdo->query('SELECT theme_colors FROM users WHERE 1 = 0');
-                $exists = true;
-            } catch (Throwable $e) {
-                $exists = false;
-            }
-        }
-        if ($exists) {
+        self::migrate($db);
+    }
+
+    public const VERSION = 2;
+
+    public static function migrate(Database $db): void
+    {
+        $current = self::version($db);
+        if ($current >= self::VERSION) {
             return;
         }
-        $ddl = match ($db->driver) {
-            'mysql' => 'ALTER TABLE users ADD theme_colors LONGTEXT NULL',
-            'pgsql' => 'ALTER TABLE users ADD COLUMN theme_colors TEXT NULL',
-            'sqlsrv' => 'ALTER TABLE users ADD theme_colors NVARCHAR(MAX) NULL',
-            default => 'ALTER TABLE users ADD COLUMN theme_colors TEXT NULL',
+        if ($current < 1) {
+            self::addColumn($db, 'users', 'theme_colors', 'TEXT NULL', 'LONGTEXT NULL', 'TEXT NULL', 'NVARCHAR(MAX) NULL');
+            self::remember($db, 1);
+            cove_log('Database structure updated to version 1. Existing accounts and stories were kept.');
+            $current = 1;
+        }
+        if ($current < 2) {
+            self::addColumn($db, 'feeds', 'keep_count', 'INTEGER NULL', 'INTEGER NULL', 'INTEGER NULL', 'INTEGER NULL');
+            $row = $db->one('SELECT skey FROM settings WHERE skey = :k', ['k' => 'keep_articles']);
+            if (!$row) {
+                $db->insert('settings', ['skey' => 'keep_articles', 'svalue' => '40'], false);
+            }
+            self::remember($db, 2);
+            cove_log('Database structure updated to version 2. Existing accounts and stories were kept.');
+        }
+    }
+
+    private static function version(Database $db): int
+    {
+        try {
+            $row = $db->one('SELECT svalue FROM settings WHERE skey = :k', ['k' => 'schema_version']);
+        } catch (Throwable) {
+            return 0;
+        }
+        if (!$row) {
+            return 0;
+        }
+        return (int)$row['svalue'];
+    }
+
+    private static function remember(Database $db, int $version): void
+    {
+        $row = $db->one('SELECT skey FROM settings WHERE skey = :k', ['k' => 'schema_version']);
+        if ($row) {
+            $db->update('settings', ['svalue' => (string)$version], ['skey' => 'schema_version']);
+            return;
+        }
+        $db->insert('settings', ['skey' => 'schema_version', 'svalue' => (string)$version], false);
+    }
+
+    private static function addColumn(Database $db, string $table, string $column, string $sqlite, string $mysql, string $pgsql, string $sqlsrv): void
+    {
+        if (!preg_match('/^[a-z_]+$/', $table) || !preg_match('/^[a-z_]+$/', $column)) {
+            throw new CoveException('Internal name was not accepted.');
+        }
+        if (self::hasColumn($db, $table, $column)) {
+            return;
+        }
+        $type = match ($db->driver) {
+            'mysql' => $mysql,
+            'pgsql' => $pgsql,
+            'sqlsrv' => $sqlsrv,
+            default => $sqlite,
         };
-        $db->pdo->exec($ddl);
+        $sql = $db->driver === 'mysql' || $db->driver === 'sqlsrv'
+            ? "ALTER TABLE $table ADD $column $type"
+            : "ALTER TABLE $table ADD COLUMN $column $type";
+        $db->pdo->exec($sql);
+    }
+
+    private static function hasColumn(Database $db, string $table, string $column): bool
+    {
+        if ($db->driver === 'sqlite') {
+            foreach ($db->all('PRAGMA table_info(' . $table . ')') as $col) {
+                if (($col['name'] ?? '') === $column) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if ($db->driver === 'mysql') {
+            $row = $db->one(
+                'SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c',
+                ['t' => $table, 'c' => $column]
+            );
+            return $row !== null;
+        }
+        if ($db->driver === 'pgsql') {
+            $row = $db->one(
+                "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = :t AND column_name = :c",
+                ['t' => $table, 'c' => $column]
+            );
+            return $row !== null;
+        }
+        $row = $db->one(
+            'SELECT COLUMN_NAME AS name FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = :t AND COLUMN_NAME = :c',
+            ['t' => $table, 'c' => $column]
+        );
+        return $row !== null;
     }
 }

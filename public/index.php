@@ -30,6 +30,10 @@ if ($path === '/cron') {
 }
 
 if (str_starts_with($path, '/api')) {
+    $GLOBALS['cove_api'] = true;
+    if ($path !== '/api/media') {
+        ob_start();
+    }
     (new Api())->handle($path);
     exit;
 }

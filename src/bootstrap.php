@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const COVE_ROOT = __DIR__ . '/..';
-const COVE_VERSION = '1.0.6';
+const COVE_VERSION = '1.0.7';
 
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');
@@ -106,12 +106,38 @@ function cove_json_body(): array
     return is_array($data) ? $data : [];
 }
 
+function cove_brief(string $message): string
+{
+    $message = trim(preg_replace('/\s+/', ' ', $message) ?? '');
+    $message = preg_replace('#\s+in\s+/.+$#', '', $message) ?? $message;
+    $message = preg_replace('/\s+Stack trace:.*/', '', $message) ?? $message;
+    if (strlen($message) > 280) {
+        $message = substr($message, 0, 280);
+    }
+    return $message;
+}
+
 function cove_out(array $data, int $code = 200): never
 {
+    if ($code >= 400) {
+        $data['ok'] = false;
+        $code = 200;
+        if (!isset($data['error']) || trim((string)$data['error']) === '') {
+            $data['error'] = 'Something went wrong.';
+        }
+    }
+    $GLOBALS['cove_sent'] = true;
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
     http_response_code($code);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
-    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    if ($json === false) {
+        $json = '{"ok":false,"error":"FeedCove could not encode its answer."}';
+    }
+    echo $json;
     exit;
 }
 
@@ -119,3 +145,27 @@ function cove_preview(): bool
 {
     return getenv('COVE_PREVIEW') === '1';
 }
+
+register_shutdown_function(static function (): void {
+    if (!empty($GLOBALS['cove_sent']) || empty($GLOBALS['cove_api'])) {
+        return;
+    }
+    $err = error_get_last();
+    if (!$err || !in_array($err['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        return;
+    }
+    $msg = cove_brief((string)($err['message'] ?? ''));
+    cove_log('fatal ' . $msg . ' @ ' . ($err['file'] ?? '') . ':' . ($err['line'] ?? 0));
+    if ($msg === '') {
+        $msg = 'PHP stopped before it could finish.';
+    }
+    while (ob_get_level() > 0) {
+        @ob_end_clean();
+    }
+    if (!headers_sent()) {
+        http_response_code(200);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+    }
+    echo '{"ok":false,"error":' . json_encode('FeedCove stopped. ' . $msg, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . '}';
+});

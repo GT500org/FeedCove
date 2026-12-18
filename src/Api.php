@@ -36,16 +36,14 @@ final class Api
             } elseif (str_contains($low, 'no active transaction')) {
                 $msg = 'The database save did not finish. Reload the page and try again.';
             }
+            $detail = cove_brief($e->getMessage());
+            if ($detail !== '') {
+                $msg .= ' ' . $detail;
+            }
             cove_out(['error' => $msg], 400);
         } catch (Throwable $e) {
             cove_log($e::class . ' ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
-            $detail = trim($e->getMessage());
-            if ($detail === '') {
-                $detail = 'Something went wrong on the server.';
-            }
-            if (strlen($detail) > 240) {
-                $detail = substr($detail, 0, 240);
-            }
+            $detail = cove_brief($e->getMessage());
             cove_out(['error' => $detail], 400);
         }
     }

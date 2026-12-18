@@ -134,7 +134,7 @@ function icon(name) {
 function toast(msg, bad = false) {
   const el = h("div", { class: "toast" + (bad ? " bad" : "") }, [msg]);
   document.getElementById("toasts").append(el);
-  setTimeout(() => el.remove(), 4600);
+  setTimeout(() => el.remove(), bad ? 14000 : 4600);
 }
 async function api(method, path, body, form = false) {
   const opt = { method, credentials: "same-origin", headers: {} };
@@ -148,8 +148,19 @@ async function api(method, path, body, form = false) {
   if (path.endsWith("/opml") && method === "GET") return res;
   const text = await res.text();
   let data = {};
-  try { data = text ? JSON.parse(text) : {}; } catch { data = { error: text.slice(0, 180) || "Unexpected answer from the server." }; }
-  if (!res.ok) throw new Error(data.error || "The server could not do that.");
+  try { data = text ? JSON.parse(text) : {}; }
+  catch {
+    const plain = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    const hidden = /nginx|Internal Server Error/i.test(text);
+    data = {
+      ok: false,
+      error: hidden
+        ? "The web server replaced FeedCove’s answer with its own error page, so the reason was hidden. This version sends the reason in a normal response. If you still see this, look at data/cove.log on the server."
+        : (plain.slice(0, 300) || "Unexpected answer from the server."),
+    };
+  }
+  if (data && data.ok === false) throw new Error(data.error || "The server could not do that.");
+  if (!res.ok) throw new Error((data && data.error) || "The server could not do that.");
   return data;
 }
 function lum(hex) {

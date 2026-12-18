@@ -663,7 +663,7 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line
   background: var(--ink); color: var(--shell); padding: 10px 14px; border-radius: 12px;
   max-width: 320px; box-shadow: var(--shadow); font-size: 14px;
 }
-.toast.bad { background: var(--danger); color: var(--on-danger); }
+.toast.bad { background: var(--danger); color: var(--on-danger); max-width: 440px; }
 .auth-wrap, .setup-wrap {
   min-height: 100%;
   display: grid;

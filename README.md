@@ -1,6 +1,6 @@
 # FeedCove
 
-Version 1.0.6
+Version 1.0.7
 
 FeedCove is a web page you open in a browser to read news and blog posts from many sites in one place. Instead of visiting each site, you subscribe to its feed. A feed is a file the site publishes so a reader like FeedCove can collect new posts automatically. FeedCove understands the three common kinds of feed: RSS, Atom, and JSON Feed.
 
@@ -143,7 +143,7 @@ The `root` line is what keeps the private files off the web. It must be `/var/ww
 
 The lines that say `deny all` are a second lock, and you should leave them in. They refuse those folders and `config.php` even if the root is pointed one level too high. They also refuse a database file, a log, a backup, or a key if one is ever copied into `public`. Only `index.php` is allowed to run as PHP. A request for any other `.php` file is refused, so an uploaded file cannot be run as a program. FeedCove does not save uploads into the site. It reads an OPML file or a rules file in memory and then discards it.
 
-If an action fails, FeedCove answers with a short message and the app shows that message. Do not turn on `fastcgi_intercept_errors` for this site. When that option is on, NGINX throws away FeedCove’s answer and shows its own “500 Internal Server Error” page, so you cannot see what actually went wrong.
+If an action fails, FeedCove answers with status 200 and the reason in the message, and the app shows that sentence. A status of 200 is what a page uses for a normal answer, so NGINX will not throw it away even if `fastcgi_intercept_errors` is on. A crash that kills PHP before it can answer is still written to `data/cove.log`.
 
 Use HTTPS in front of this if anyone will sign in from the public internet. HTTPS is the encrypted version of the site, the one whose address starts with `https://`. Certbot is a common free way to turn the snippet above into an HTTPS site. FeedCove’s login cookie is marked so browsers do not send it from other sites, but a site without the padlock still lets anyone on the network read passwords.
 
@@ -299,7 +299,7 @@ FeedCove downloads feeds from the internet. By default it refuses addresses that
 
 Article HTML is cleaned before it is shown. Scripts from a feed are removed. Embedded frames are only kept when they are YouTube or Vimeo.
 
-An imported OPML file, and the rules and filters file, are read in memory and not saved on disk. FeedCove refuses a file that is too large, that is not the text it expects, or that tries to pull in another file from inside the upload. A subscription address in an OPML file has to be a normal `http` or `https` link. Anything else, such as a link that points at a file on the server, is skipped.
+An imported OPML file, and the rules and filters file, are read in memory and not saved in the FeedCove folder. PHP may hold the upload in its own temporary directory until the request ends, then delete it. FeedCove never copies that file into place. FeedCove refuses a file that is too large, that is not the text it expects, or that tries to pull in another file from inside the upload. A subscription address in an OPML file has to be a normal `http` or `https` link. Anything else, such as a link that points at a file on the server, is skipped.
 
 Registration can be turned off. Leave it off unless you want strangers to create accounts.
 

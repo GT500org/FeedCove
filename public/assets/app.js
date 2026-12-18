@@ -739,7 +739,7 @@ function folderBlock(folder) {
 }
 function feedRow(feed) {
   return h("div", {
-    class: "feed" + (state.view.kind === "feed" && state.view.feed_id === feed.id ? " active" : ""),
+    class: "feed" + (unreadOf(feed.id) ? " has-unread" : "") + (state.view.kind === "feed" && state.view.feed_id === feed.id ? " active" : ""),
     "data-kind": "feed", "data-id": feed.id, "data-folder": feed.folder_id || "",
     onclick: (e) => {
       if (e.target.closest(".grip, .icon-btn")) return;

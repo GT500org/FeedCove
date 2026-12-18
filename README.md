@@ -1,6 +1,6 @@
 # FeedCove
 
-Version 1.0.8
+Version 1.0.9
 
 FeedCove is a web page you open in a browser to read news and blog posts from many sites in one place. Instead of visiting each site, you subscribe to its feed. A feed is a file the site publishes so a reader like FeedCove can collect new posts automatically. FeedCove understands the three common kinds of feed: RSS, Atom, and JSON Feed.
 
@@ -31,7 +31,9 @@ The reading screen is three columns: the library, the list of stories, and the a
 - Duplicate detection, so the same story shared by more than one feed can be flagged or skipped.
 - A way to follow a site that has no feed, by telling FeedCove which part of the page is the article list. You point at it with a CSS selector or an XPath expression. Those are ways of naming a piece of a web page. If that sounds unfamiliar, stick to real feeds.
 - Audio playback for podcast episodes that include a sound file.
-- Video playback, including YouTube videos and X posts from a FixupX or FxTwitter feed. X videos are loaded through FeedCove so the player is allowed to fetch them. After this update, open a feed and choose Update now once so older posts pick up their videos.
+- Video playback, including YouTube videos and X posts from a FixupX or FxTwitter feed. X videos can be loaded through FeedCove so the player is allowed to fetch them. An administrator can turn that off under Administration, which keeps those video files off your server. The browser then tries to load the video itself.
+- Each feed has its own button to check for new stories, and a button to mark every story in that feed as read. The same mark-all action is on the story list while that feed is open.
+- Feeds show the site’s favicon next to the name, taken from the feed when it includes one, otherwise the site’s `/favicon.ico`. If that picture is missing, a letter is used instead.
 - When you add a feed, leave the name blank and FeedCove uses the feed’s own title after the first download. The add dialog also has a button that fills the name in before you subscribe. If the address is empty, or the feed has no title, FeedCove tells you why.
 - A recycle bin. Deleted stories and removed feeds sit in Trash, under Saved views in the library. Trash starts collapsed. Open it to restore one item, permanently delete one item, or empty the trash. Settings also has a separate button that permanently deletes every feed and folder, and the stories that came from them, but only after a second warning where you type DELETE. Your account, rules, filters, and tags are left in place.
 - Seven built-in color themes: Harbor, Slate, Midnight, Abyss, Crimson, Iris, and Dusk. They use blues, grays, black, red, and blue-purple. There is no yellow or orange theme. There is also a custom theme: copy one of those as a starting point, then set your own colors. The custom colors are saved on your account.

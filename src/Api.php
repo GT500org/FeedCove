@@ -363,6 +363,7 @@ final class Api
             'default_update_minutes' => (int)Settings::get('default_update_minutes', '60'),
             'keep_articles' => (int)Settings::get('keep_articles', '40'),
             'allow_private_feeds' => Settings::get('allow_private_feeds', '0') === '1',
+            'proxy_x_videos' => Settings::get('proxy_x_videos', '1') === '1',
             'mail_from' => Settings::get('mail_from', 'cove@localhost'),
         ];
         if ($admin) {
@@ -390,10 +391,20 @@ final class Api
                 'last_error' => $row['last_error'],
                 'fulltext' => $row['fulltext'],
                 'keep_count' => $row['keep_count'],
+                'icon_url' => self::feedIcon($row),
                 'scrape' => $row['scrape_json'] ? json_decode((string)$row['scrape_json'], true) : null,
             ], ['id', 'folder_id', 'update_minutes', 'position', 'fulltext', 'keep_count']);
         }
         return $out;
+    }
+
+    private static function feedIcon(array $row): string
+    {
+        $saved = trim((string)($row['icon_url'] ?? ''));
+        if ($saved !== '' && cove_http_url($saved)) {
+            return $saved;
+        }
+        return Feeds::faviconGuess((string)(($row['site_url'] ?? '') !== '' && $row['site_url'] !== null ? $row['site_url'] : $row['url']));
     }
 
     private function rows(string $table, string $sql, array $ints): array
@@ -696,6 +707,9 @@ final class Api
 
     private function media(): void
     {
+        if (Settings::get('proxy_x_videos', '1') !== '1') {
+            throw new CoveException('Loading X videos through FeedCove is turned off.');
+        }
         $url = trim((string)($_GET['u'] ?? ''));
         $host = strtolower((string)parse_url($url, PHP_URL_HOST));
         if (!preg_match('#^https://#i', $url) || $host !== 'video.twimg.com') {
@@ -1602,6 +1616,9 @@ final class Api
         }
         if (array_key_exists('allow_private_feeds', $b)) {
             Settings::set('allow_private_feeds', !empty($b['allow_private_feeds']) ? '1' : '0');
+        }
+        if (array_key_exists('proxy_x_videos', $b)) {
+            Settings::set('proxy_x_videos', !empty($b['proxy_x_videos']) ? '1' : '0');
         }
         if (isset($b['mail_from'])) {
             $from = trim((string)$b['mail_from']);

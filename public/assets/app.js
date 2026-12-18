@@ -747,13 +747,47 @@ function feedRow(feed) {
     },
   }, [
     grip("feed", feed.id),
-    h("span", { class: "avatar", style: "background:" + hue(feed.title) }, [letter(feed.title)]),
+    feedIcon(feed),
     h("span", { class: "feed-name" }, [feed.title]),
     feed.last_error ? h("span", { class: "warn", title: feed.last_error }, ["!"]) : null,
     (feed.kind === "scrape" ? h("span", { class: "tiny" }, ["web"]) : null),
     h("span", { class: "count" }, [unreadOf(feed.id) ? String(unreadOf(feed.id)) : ""]),
+    h("button", { class: "icon-btn", title: "Check this feed", "aria-label": "Check this feed for new stories", onclick: (e) => { e.stopPropagation(); refreshOne(feed); } }, [icon("refresh")]),
+    h("button", { class: "icon-btn", title: "Mark all read", "aria-label": "Mark all stories in this feed as read", onclick: (e) => { e.stopPropagation(); markFeedRead(feed); } }, [icon("check")]),
     h("button", { class: "icon-btn", "aria-label": "Feed options", onclick: (e) => { e.stopPropagation(); feedMenu(feed); } }, [icon("more")]),
   ]);
+}
+function feedIcon(feed) {
+  const fallback = () => h("span", { class: "avatar", style: "background:" + hue(feed.title) }, [letter(feed.title)]);
+  if (!feed.icon_url) return fallback();
+  const img = h("img", { class: "favicon", src: feed.icon_url, alt: "" });
+  img.addEventListener("error", () => img.replaceWith(fallback()));
+  return img;
+}
+async function refreshOne(feed) {
+  try {
+    toast("Checking “" + feed.title + "”…");
+    const data = await api("POST", "/api/feeds/" + feed.id + "/refresh");
+    applyCountsLocal(data);
+    if (data.feeds) state.feeds = data.feeds;
+    renderChrome();
+    if (state.view.kind === "feed" && Number(state.view.feed_id) === Number(feed.id)) await loadArticles(false, false);
+    toast(data.error ? data.error : ("Added " + (data.added || 0) + (data.added === 1 ? " story." : " stories.")), !!data.error);
+  } catch (err) { toast(err.message, true); }
+}
+async function markFeedRead(feed) {
+  try {
+    const data = await api("POST", "/api/articles/mark-read", { kind: "feed", feed_id: feed.id });
+    applyCountsLocal(data);
+    if (state.view.kind === "feed" && Number(state.view.feed_id) === Number(feed.id)) {
+      state.articles.forEach((a) => { a.is_read = 1; });
+      if (state.current && Number(state.current.feed_id) === Number(feed.id)) state.current.is_read = 1;
+      renderList();
+      renderReader();
+    }
+    renderChrome();
+    toast("Marked “" + feed.title + "” as read.");
+  } catch (err) { toast(err.message, true); }
 }
 function grip(kind, id) {
   const g = h("button", { class: "grip", "aria-label": "Drag to reorder", title: "Drag to reorder" }, [icon("grip")]);
@@ -895,7 +929,7 @@ function renderListHead() {
     h("p", { class: "mode-note" }, [current[2]]),
     h("div", { class: "list-tools" }, [
       h("button", { class: "text-btn", onclick: () => setSort(state.sort === "newest" ? "oldest" : "newest") }, [state.sort === "newest" ? "Newest" : "Oldest"]),
-      h("button", { class: "text-btn", onclick: markVisibleRead }, ["Mark read"]),
+      h("button", { class: "text-btn", onclick: markVisibleRead }, [state.view.kind === "feed" ? "Mark all read" : "Mark read"]),
       state.view.kind === "trash" ? h("button", { class: "text-btn danger", onclick: emptyTrash }, ["Empty trash"]) : h("button", { class: "text-btn", onclick: saveSearch }, ["Save view"]),
     ]),
   );
@@ -1024,7 +1058,7 @@ function videoOf(a) {
   if (!type) type = /\.webm(\?|#|$)/i.test(url) ? "video/webm" : "video/mp4";
   let host = "";
   try { host = new URL(url).hostname.toLowerCase(); } catch { host = ""; }
-  const src = host === "video.twimg.com" ? ("/api/media?u=" + encodeURIComponent(url)) : url;
+  const src = host === "video.twimg.com" && state.settings.proxy_x_videos !== false ? ("/api/media?u=" + encodeURIComponent(url)) : url;
   return { url, src, type };
 }
 
@@ -1511,6 +1545,7 @@ function feedMenu(feed) {
     h("p", { class: "hint" }, [feed.url]),
     feed.last_error ? h("p", { class: "hint warn" }, [feed.last_error]) : null,
     h("div", { class: "row" }, [
+      h("button", { class: "btn ghost", onclick: () => { closeModal(); markFeedRead(feed); } }, ["Mark all read"]),
       h("button", { class: "btn", onclick: async () => {
         const data = await api("POST", "/api/feeds/" + feed.id + "/refresh");
         closeModal();
@@ -1977,6 +2012,7 @@ function paneAdmin() {
       field("Email address FeedCove sends from", h("input", { name: "mail_from", value: s.mail_from || "" })),
       h("label", { class: "check" }, [h("input", { type: "checkbox", name: "registration_enabled", checked: !!s.registration_enabled }), h("span", {}, ["Let visitors create their own accounts."])]),
       h("label", { class: "check" }, [h("input", { type: "checkbox", name: "allow_private_feeds", checked: !!s.allow_private_feeds }), h("span", {}, ["Allow feeds on the home network (192.168…, 10…, and so on). Link-local and cloud metadata addresses stay blocked."])]),
+      h("label", { class: "check" }, [h("input", { type: "checkbox", name: "proxy_x_videos", checked: s.proxy_x_videos !== false }), h("span", {}, ["Load X videos through this server. Turn this off to save bandwidth. The browser then tries to load the video itself, which X often refuses."])]),
       h("button", { class: "btn", type: "submit" }, ["Save site settings"]),
     ]),
     h("h3", {}, ["Automatic updates"]),
@@ -2012,6 +2048,7 @@ function paneAdmin() {
         mail_from: fd.get("mail_from"),
         registration_enabled: e.target.querySelector('[name="registration_enabled"]').checked,
         allow_private_feeds: e.target.querySelector('[name="allow_private_feeds"]').checked,
+        proxy_x_videos: e.target.querySelector('[name="proxy_x_videos"]').checked,
       });
       state.settings = data.settings;
       toast("Saved.");

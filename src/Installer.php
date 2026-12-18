@@ -98,6 +98,7 @@ final class Installer
         $db->insert('settings', ['skey' => 'default_update_minutes', 'svalue' => '60'], false);
         $db->insert('settings', ['skey' => 'mail_from', 'svalue' => 'cove@localhost'], false);
         $db->insert('settings', ['skey' => 'allow_private_feeds', 'svalue' => '0'], false);
+        $db->insert('settings', ['skey' => 'proxy_x_videos', 'svalue' => '1'], false);
         $db->insert('settings', ['skey' => 'cron_key', 'svalue' => bin2hex(random_bytes(16))], false);
         $userId = $db->insert('users', [
             'username' => $user,

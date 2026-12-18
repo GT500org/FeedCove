@@ -108,6 +108,7 @@ final class Schema
             scrape_json $text NULL,
             fulltext $flag NOT NULL DEFAULT 0,
             keep_count INTEGER NULL,
+            icon_url $text NULL,
             created_at $time NOT NULL,
             deleted_at $time NULL
         )");
@@ -210,7 +211,7 @@ final class Schema
         self::migrate($db);
     }
 
-    public const VERSION = 2;
+    public const VERSION = 3;
 
     public static function migrate(Database $db): void
     {
@@ -232,6 +233,16 @@ final class Schema
             }
             self::remember($db, 2);
             cove_log('Database structure updated to version 2. Existing accounts and stories were kept.');
+            $current = 2;
+        }
+        if ($current < 3) {
+            self::addColumn($db, 'feeds', 'icon_url', 'TEXT NULL', 'LONGTEXT NULL', 'TEXT NULL', 'NVARCHAR(MAX) NULL');
+            $row = $db->one('SELECT skey FROM settings WHERE skey = :k', ['k' => 'proxy_x_videos']);
+            if (!$row) {
+                $db->insert('settings', ['skey' => 'proxy_x_videos', 'svalue' => '1'], false);
+            }
+            self::remember($db, 3);
+            cove_log('Database structure updated to version 3. Existing accounts and stories were kept.');
         }
     }
 

@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const COVE_ROOT = __DIR__ . '/..';
-const COVE_VERSION = '1.0.8';
+const COVE_VERSION = '1.0.9';
 
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');

@@ -69,6 +69,7 @@ final class Feeds
         if ($language === '') {
             $language = $dom->documentElement->getAttribute('xml:lang') ?: $channel->getAttribute('xml:lang');
         }
+        $icon = self::channelIcon($channel, $url);
         $items = [];
         foreach ($dom->getElementsByTagName('*') as $el) {
             if (!$el instanceof DOMElement) {
@@ -91,8 +92,57 @@ final class Feeds
             'site_url' => $site,
             'description' => cove_plain($description, 500),
             'language' => substr($language, 0, 32),
+            'icon' => $icon,
             'items' => $items,
         ];
+    }
+
+    private static function channelIcon(DOMElement $channel, string $feedUrl): string
+    {
+        foreach ($channel->childNodes as $child) {
+            if (!$child instanceof DOMElement) {
+                continue;
+            }
+            $local = strtolower($child->localName);
+            if ($local === 'icon' || $local === 'logo') {
+                $abs = cove_resolve_url($feedUrl, trim($child->textContent));
+                if (cove_http_url($abs)) {
+                    return $abs;
+                }
+            }
+            if ($local === 'image') {
+                $abs = cove_resolve_url($feedUrl, self::childText($child, 'url'));
+                if (cove_http_url($abs)) {
+                    return $abs;
+                }
+            }
+            if ($local === 'link' && $child->hasAttribute('href')) {
+                $rel = strtolower($child->getAttribute('rel'));
+                if (str_contains($rel, 'icon')) {
+                    $abs = cove_resolve_url($feedUrl, $child->getAttribute('href'));
+                    if (cove_http_url($abs)) {
+                        return $abs;
+                    }
+                }
+            }
+        }
+        return '';
+    }
+
+    public static function faviconGuess(string $url): string
+    {
+        $url = trim($url);
+        if (!cove_http_url($url)) {
+            return '';
+        }
+        $parts = parse_url($url);
+        $host = (string)($parts['host'] ?? '');
+        if ($host === '') {
+            return '';
+        }
+        $scheme = strtolower((string)($parts['scheme'] ?? 'https'));
+        $port = isset($parts['port']) ? ':' . (int)$parts['port'] : '';
+        return $scheme . '://' . $host . $port . '/favicon.ico';
     }
 
     private static function parseEntry(DOMElement $el, string $feedUrl, string $feedLang): array
@@ -315,6 +365,7 @@ final class Feeds
             'site_url' => (string)($data['home_page_url'] ?? ''),
             'description' => cove_plain((string)($data['description'] ?? ''), 500),
             'language' => substr((string)($data['language'] ?? ''), 0, 32),
+            'icon' => (string)($data['favicon'] ?? $data['icon'] ?? ''),
             'items' => $items,
         ];
     }
@@ -612,10 +663,17 @@ final class Feeds
                     throw new CoveException($res['error'] !== '' ? $res['error'] : 'Could not download the feed.');
                 }
                 if ((int)$res['status'] === 304) {
-                    cove_db()->update('feeds', [
+                    $patch = [
                         'last_fetched_at' => cove_now(),
                         'last_error' => null,
-                    ], ['id' => $feedId]);
+                    ];
+                    if (empty($feed['icon_url'])) {
+                        $guess = self::faviconGuess((string)($feed['site_url'] ?: $feed['url']));
+                        if ($guess !== '') {
+                            $patch['icon_url'] = $guess;
+                        }
+                    }
+                    cove_db()->update('feeds', $patch, ['id' => $feedId]);
                     return ['feed_id' => $feedId, 'added' => 0, 'skipped' => 0, 'error' => '', 'not_modified' => true];
                 }
                 $parsed = self::parse($res['body'], $res['url']);
@@ -623,14 +681,25 @@ final class Feeds
                 $feed['last_modified'] = substr((string)($res['headers']['last-modified'] ?? ''), 0, 250);
             }
             $result = self::ingest($userId, $feed, $parsed);
-            cove_db()->update('feeds', [
+            $site = $feed['site_url'] ?: ($parsed['site_url'] ?: null);
+            $icon = '';
+            if (!empty($parsed['icon']) && cove_http_url((string)$parsed['icon'])) {
+                $icon = (string)$parsed['icon'];
+            } elseif (empty($feed['icon_url'])) {
+                $icon = self::faviconGuess((string)($site ?: $feed['url']));
+            }
+            $saved = [
                 'last_fetched_at' => cove_now(),
                 'last_error' => null,
                 'etag' => $feed['etag'] ?? null,
                 'last_modified' => $feed['last_modified'] ?? null,
-                'site_url' => $feed['site_url'] ?: ($parsed['site_url'] ?: null),
+                'site_url' => $site,
                 'description' => $feed['description'] ?: ($parsed['description'] ?: null),
-            ], ['id' => $feedId]);
+            ];
+            if ($icon !== '') {
+                $saved['icon_url'] = $icon;
+            }
+            cove_db()->update('feeds', $saved, ['id' => $feedId]);
             if (trim((string)$feed['title']) === '' || (string)$feed['title'] === 'New feed') {
                 cove_db()->update('feeds', ['title' => $parsed['title']], ['id' => $feedId]);
             }

@@ -374,6 +374,8 @@ img { max-width: 100%; }
   display: grid; place-items: center;
   color: #fff; font-size: 10px; font-weight: 700; flex: none;
 }
+.favicon { width: 16px; height: 16px; border-radius: 4px; flex: none; object-fit: contain; }
+.feed .icon-btn { width: 26px; height: 26px; }
 .feed-name, .folder-name, .tag-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kids { margin-left: 12px; }
 .grip {

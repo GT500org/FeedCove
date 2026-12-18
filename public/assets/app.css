@@ -384,6 +384,44 @@ img { max-width: 100%; }
 .chev { width: 18px; height: 18px; color: var(--faint); flex: none; }
 .chev .ico { transition: transform .15s ease; }
 .chev.open .ico { transform: rotate(90deg); }
+.trash-block { margin-top: 10px; }
+.trash-toggle {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%;
+  text-align: left;
+  border-radius: 10px;
+  padding: 7px 8px;
+  color: var(--ink);
+  min-height: 34px;
+}
+.trash-toggle:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.trash-toggle.active { background: var(--accent-soft); color: var(--accent-soft-ink); }
+.trash-toggle .count {
+  margin-left: auto;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
+}
+.trash-toggle.active .count { color: var(--accent-soft-ink); }
+.trash-tools { display: flex; gap: 4px; padding: 0 8px 4px 28px; }
+.trash-kind { padding: 6px 8px 2px 28px; text-transform: uppercase; letter-spacing: 0.06em; font-size: 10px; }
+.trash-empty { padding: 2px 8px 6px 28px; }
+.trash-item {
+  display: flex; align-items: center; gap: 2px;
+  padding: 1px 4px 1px 28px;
+  min-height: 30px;
+}
+.trash-item .feed-name {
+  text-align: left;
+  color: inherit;
+  background: none;
+  min-width: 0;
+}
+.trash-item .text-btn { height: 26px; padding: 0 6px; font-size: 12px; flex: none; }
+.trash-actions { display: flex; justify-content: flex-end; gap: 4px; padding: 0 8px 8px; }
+.text-btn.danger { color: var(--danger); }
+.text-btn.danger:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .feed, .frow { cursor: pointer; }
 .feed.is-dragging, .frow.is-dragging {
   opacity: 0.4;

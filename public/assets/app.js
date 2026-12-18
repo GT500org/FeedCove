@@ -101,9 +101,12 @@ const state = {
   settings: {}, view: { kind: "unread", q: "" }, sort: "newest", mode: "list",
   articles: [], total: 0, selected: null, current: null, pane: "list",
   collapsed: {}, site: "FeedCove", preview: false, demo: null, reg: false,
+  trashOpen: false, trashStories: [], trashStoryTotal: 0, trashLoaded: false,
 };
 let loadToken = 0;
+let trashToken = 0;
 let repaintSettings = null;
+try { state.trashOpen = localStorage.getItem("cove-trash-open") === "1"; } catch { /* keep closed */ }
 
 function h(tag, attrs = {}, children = []) {
   const n = document.createElement(tag);
@@ -307,6 +310,7 @@ async function boot() {
     const data = await api("GET", "/api/bootstrap");
     adopt(data);
     renderApp();
+    if (state.trashOpen) loadTrashItems();
     await loadArticles(false, true);
     scheduleDue(2000);
   } catch (err) {
@@ -495,7 +499,6 @@ function renderChrome() {
     lib("starred", "Starred", "star", c.starred || 0),
     lib("later", "Read later", "later", c.later || 0),
   ];
-  if (c.trash) bits.push(lib("trash", "Trash", "trash", c.trash));
   const tree = h("div", { id: "tree" });
   const folders = state.folders.filter((f) => !f.parent_id).sort((a, b) => a.position - b.position);
   for (const folder of folders) tree.append(folderBlock(folder));
@@ -528,6 +531,7 @@ function renderChrome() {
       class: "smart-row",
       onclick: () => openView({ kind: s.kind || "all", q: s.query || "", feed_id: s.feed_id, folder_id: s.folder_id, tag_id: s.tag_id }),
     }, [icon("search"), h("span", { class: "feed-name" }, [s.name])])) : h("p", { class: "tiny", style: "padding:0 8px" }, ["Save a search from the story list."])),
+    trashBlock(),
   );
   side.replaceChildren(...bits);
   const foot = document.getElementById("sidefoot");
@@ -548,6 +552,93 @@ function renderChrome() {
   applyPanels();
 }
 
+function trashTotal() {
+  return (state.counts.trash || 0) + (state.removed?.length || 0);
+}
+function trashBlock() {
+  const open = !!state.trashOpen;
+  const total = trashTotal();
+  const body = [];
+  if (open) {
+    if (!total) {
+      body.push(h("p", { class: "tiny trash-empty" }, ["Nothing in the trash."]));
+    } else {
+      body.push(h("div", { class: "trash-tools" }, [
+        (state.counts.trash || 0) ? h("button", { type: "button", class: "text-btn", onclick: () => openView({ kind: "trash" }) }, ["Show stories"]) : null,
+        h("button", { type: "button", class: "text-btn danger", onclick: emptyTrash }, ["Empty trash"]),
+      ]));
+    }
+    if (state.removed?.length) {
+      body.push(h("p", { class: "tiny trash-kind" }, ["Subscriptions"]));
+      for (const f of state.removed) {
+        body.push(h("div", { class: "trash-item" }, [
+          h("span", { class: "feed-name", title: f.title }, [f.title]),
+          h("button", { type: "button", class: "text-btn", onclick: () => restoreFeed(f.id) }, ["Restore"]),
+          h("button", { type: "button", class: "text-btn danger", onclick: () => purgeFeed(f) }, ["Delete"]),
+        ]));
+      }
+    }
+    const stories = state.counts.trash || 0;
+    if (stories) {
+      body.push(h("p", { class: "tiny trash-kind" }, ["Stories"]));
+      if (!state.trashLoaded) {
+        body.push(h("p", { class: "tiny trash-empty" }, ["Loading…"]));
+      } else if (!state.trashStories.length) {
+        body.push(h("p", { class: "tiny trash-empty" }, ["Could not list those stories. Open the story list."]));
+      } else {
+        for (const a of state.trashStories) {
+          body.push(h("div", { class: "trash-item" }, [
+            h("button", { type: "button", class: "feed-name", title: a.title, onclick: () => openTrashed(a) }, [a.title]),
+            h("button", { type: "button", class: "text-btn", onclick: () => restoreStory(a) }, ["Restore"]),
+            h("button", { type: "button", class: "text-btn danger", onclick: () => purgeStory(a) }, ["Delete"]),
+          ]));
+        }
+        if (state.trashStoryTotal > state.trashStories.length) {
+          body.push(h("button", { type: "button", class: "text-btn", onclick: () => openView({ kind: "trash" }) }, ["Show all " + state.trashStoryTotal + " stories"]));
+        }
+      }
+    }
+  }
+  return h("div", { class: "trash-block" }, [
+    h("button", {
+      type: "button",
+      class: "trash-toggle" + (state.view.kind === "trash" && !state.view.q ? " active" : ""),
+      onclick: toggleTrash,
+      "aria-expanded": open ? "true" : "false",
+    }, [
+      h("span", { class: "chev" + (open ? " open" : ""), "aria-hidden": "true" }, [icon("chev")]),
+      icon("trash"),
+      h("span", { class: "feed-name" }, ["Trash"]),
+      h("span", { class: "count" }, [String(total)]),
+    ]),
+    open ? h("div", { class: "trash-body" }, body) : null,
+  ]);
+}
+function toggleTrash() {
+  state.trashOpen = !state.trashOpen;
+  try { localStorage.setItem("cove-trash-open", state.trashOpen ? "1" : "0"); } catch { /* ignore */ }
+  renderChrome();
+  if (state.trashOpen) loadTrashItems();
+}
+async function loadTrashItems() {
+  if (!state.trashOpen) return;
+  const token = ++trashToken;
+  try {
+    const data = await api("GET", "/api/articles?kind=trash&limit=30&offset=0");
+    if (token !== trashToken) return;
+    state.trashStories = data.articles || [];
+    state.trashStoryTotal = data.total || 0;
+    state.trashLoaded = true;
+    renderChrome();
+  } catch (err) {
+    state.trashLoaded = true;
+    toast(err.message, true);
+  }
+}
+async function openTrashed(a) {
+  if (state.view.kind !== "trash") await openView({ kind: "trash" });
+  await openArticle(a.id, false);
+}
 function feedsInside(id) {
   let n = state.feeds.filter((f) => f.folder_id === id).length;
   for (const child of state.folders) if (child.parent_id === id) n += feedsInside(child.id);
@@ -777,7 +868,7 @@ function renderListHead() {
     h("div", { class: "list-tools" }, [
       h("button", { class: "text-btn", onclick: () => setSort(state.sort === "newest" ? "oldest" : "newest") }, [state.sort === "newest" ? "Newest" : "Oldest"]),
       h("button", { class: "text-btn", onclick: markVisibleRead }, ["Mark read"]),
-      h("button", { class: "text-btn", onclick: saveSearch }, ["Save view"]),
+      state.view.kind === "trash" ? h("button", { class: "text-btn danger", onclick: emptyTrash }, ["Empty trash"]) : h("button", { class: "text-btn", onclick: saveSearch }, ["Save view"]),
     ]),
   );
 }
@@ -795,12 +886,9 @@ function renderList() {
   if (!state.articles.length) {
     const trash = state.view.kind === "trash";
     box.replaceChildren(h("div", { class: "empty" }, [
-      h("h2", {}, [trash ? "Trash is empty" : "Nothing here"]),
-      h("p", {}, [trash ? "Stories you delete wait here until you empty the trash." : "Try another folder, or add a feed with the plus button."]),
-      trash ? h("div", {}, [
-        h("button", { class: "btn ghost", onclick: emptyTrash }, ["Empty trash"]),
-        removedFeeds(),
-      ]) : null,
+      h("h2", {}, [trash ? "No deleted stories" : "Nothing here"]),
+      h("p", {}, [trash ? "Removed subscriptions are listed under Trash in the library. Stories you delete show up here." : "Try another folder, or add a feed with the plus button."]),
+      trash && trashTotal() ? h("button", { class: "btn danger", onclick: emptyTrash }, ["Empty trash"]) : null,
     ]));
     syncInlineTop();
     return;
@@ -809,24 +897,8 @@ function renderList() {
   if (state.articles.length < state.total) {
     nodes.push(h("div", { class: "more-row" }, [h("button", { class: "btn ghost", onclick: () => loadArticles(true, false) }, ["Show more"])]));
   }
-  if (state.view.kind === "trash") {
-    nodes.push(h("div", { class: "more-row" }, [
-      h("button", { class: "btn danger", onclick: emptyTrash }, ["Empty trash"]),
-      removedFeeds(),
-    ]));
-  }
   box.replaceChildren(...nodes);
   syncInlineTop();
-}
-function removedFeeds() {
-  if (!state.removed?.length) return null;
-  return h("div", { style: "margin-top:16px;text-align:left" }, [
-    h("p", { class: "tiny" }, ["Removed subscriptions"]),
-    ...state.removed.map((f) => h("div", { class: "row", style: "margin:6px 0" }, [
-      h("span", {}, [f.title]),
-      h("button", { class: "btn ghost", onclick: () => restoreFeed(f.id) }, ["Restore"]),
-    ])),
-  ]);
 }
 function syncInlineTop() {
   const pane = document.getElementById("listpane");
@@ -890,11 +962,22 @@ function storyButton(a) {
   ]);
 }
 
+function storyActions(a) {
+  if (state.view.kind !== "trash") return null;
+  return h("div", { class: "trash-actions" }, [
+    h("button", { type: "button", class: "text-btn", onclick: () => restoreStory(a) }, ["Restore"]),
+    h("button", { type: "button", class: "text-btn danger", onclick: () => purgeStory(a) }, ["Delete"]),
+  ]);
+}
 function storyEl(a) {
   const button = storyButton(a);
-  if (state.mode !== "inline") return button;
+  const acts = storyActions(a);
+  if (state.mode !== "inline") {
+    return acts ? h("div", { class: "story-wrap" }, [button, acts]) : button;
+  }
   const open = !!(state.current && Number(state.current.id) === Number(a.id));
   const wrap = h("div", { class: "story-block" + (open ? " is-open" : "") }, [button]);
+  if (acts) wrap.append(acts);
   if (open) wrap.append(h("div", { class: "inline-read" }, [articleInner(state.current)]));
   return wrap;
 }
@@ -907,7 +990,7 @@ function videoOf(a) {
     const tag = html.match(/<(?:video|source)\b[^>]*\bsrc="([^"]+)"/i);
     const link = html.match(/href="(https?:\/\/[^"]+\.(?:mp4|webm|m4v)(?:\?[^"]*)?)"/i);
     url = (tag && tag[1]) || (link && link[1]) || "";
-    url = url.replaceAll("&", "&");
+    url = url.replaceAll("&amp;", "&");
   }
   if (!url) return { url: "", src: "", type: "" };
   if (!type) type = /\.webm(\?|#|$)/i.test(url) ? "video/webm" : "video/mp4";
@@ -951,7 +1034,8 @@ function articleInner(a) {
       actionBtn("star", "Star", !!a.is_starred, () => mutate([a.id], { star: !a.is_starred })),
       actionBtn("later", "Read later", !!a.is_later, () => mutate([a.id], { later: !a.is_later })),
       actionBtn(a.is_read ? "dot" : "check", a.is_read ? "Mark unread" : "Mark read", false, () => mutate([a.id], { read: !a.is_read })),
-      actionBtn("trash", a.deleted_at ? "Restore" : "Trash", false, () => a.deleted_at ? mutate([a.id], { restore: true }) : mutate([a.id], { trash: true })),
+      actionBtn("trash", a.deleted_at ? "Restore" : "Trash", false, () => a.deleted_at ? restoreStory(a) : mutate([a.id], { trash: true })),
+      a.deleted_at ? actionBtn("x", "Delete forever", false, () => purgeStory(a)) : null,
       h("button", { class: "icon-btn", title: "Tags", onclick: () => tagPicker(a) }, [icon("hash")]),
       a.url ? h("a", { class: "icon-btn", href: a.url, target: "_blank", rel: "noopener", title: "Open original" }, [icon("external")]) : null,
       a.url ? h("button", { class: "icon-btn", title: "Copy link", onclick: () => copyLink(a.url) }, [icon("link")]) : null,
@@ -1057,7 +1141,12 @@ async function mutate(ids, patch) {
     if (patch.trash) state.current.deleted_at = new Date().toISOString();
     if (patch.restore) state.current.deleted_at = null;
   }
-  if (patch.trash || patch.purge) state.articles = state.articles.filter((a) => !ids.includes(a.id));
+  if (patch.trash || patch.purge || (patch.restore && state.view.kind === "trash")) {
+    state.articles = state.articles.filter((a) => !ids.includes(a.id));
+  }
+  if (patch.restore && state.view.kind === "trash" && state.current && ids.includes(state.current.id)) {
+    state.current = null;
+  }
   if (state.view.kind === "unread") {
     state.articles = state.articles.filter((a) => !a.is_read || (state.mode === "inline" && state.current && Number(a.id) === Number(state.current.id)));
   }
@@ -1066,6 +1155,7 @@ async function mutate(ids, patch) {
   renderChrome();
   renderList();
   renderReader();
+  if (state.trashOpen && (patch.trash || patch.purge || patch.restore)) loadTrashItems();
 }
 function applyCountsLocal(data) {
   if (data.counts) state.counts = data.counts;
@@ -1116,6 +1206,7 @@ async function reload() {
   adopt(data);
   renderChrome();
   if (repaintSettings) repaintSettings();
+  if (state.trashOpen) loadTrashItems();
 }
 async function refreshDue() {
   if (state.refreshing) return;
@@ -1196,17 +1287,50 @@ async function emptyTrash() {
   try {
     const data = await api("POST", "/api/articles/state", { empty_trash: true });
     applyCountsLocal(data);
-    state.articles = [];
-    state.current = null;
+    state.trashStories = [];
+    state.trashStoryTotal = 0;
+    state.removed = [];
+    const viewingTrash = state.view.kind === "trash";
+    if (viewingTrash) {
+      state.articles = [];
+      state.current = null;
+      state.total = 0;
+    }
     await reload();
-    renderReader();
-    renderList();
+    if (viewingTrash) {
+      renderReader();
+      renderList();
+    }
   } catch (err) { toast(err.message, true); }
 }
 async function restoreFeed(id) {
-  await api("PATCH", "/api/feeds/" + id, { restore: true });
-  await reload();
-  toast("Subscription restored.");
+  try {
+    await api("PATCH", "/api/feeds/" + id, { restore: true });
+    await reload();
+    toast("Subscription restored.");
+  } catch (err) { toast(err.message, true); }
+}
+async function purgeFeed(feed) {
+  if (!await confirmBox("Delete subscription", "“" + feed.title + "” and its stories are deleted permanently. This cannot be undone.", "Delete")) return;
+  try {
+    await api("DELETE", "/api/feeds/" + feed.id + "?purge=1");
+    if (state.view.kind === "feed" && state.view.feed_id === feed.id) state.view = { kind: "unread", q: "" };
+    await reload();
+    toast("Subscription deleted.");
+  } catch (err) { toast(err.message, true); }
+}
+async function restoreStory(a) {
+  try {
+    await mutate([a.id], { restore: true });
+    toast("Story restored.");
+  } catch (err) { toast(err.message, true); }
+}
+async function purgeStory(a) {
+  if (!await confirmBox("Delete story", "“" + a.title + "” is deleted permanently. This cannot be undone.", "Delete")) return;
+  try {
+    await mutate([a.id], { purge: true });
+    toast("Story deleted.");
+  } catch (err) { toast(err.message, true); }
 }
 
 function addFeed(scrape = false) {

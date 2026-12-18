@@ -1,6 +1,6 @@
 # FeedCove
 
-Version 1.0.5
+Version 1.0.6
 
 FeedCove is a web page you open in a browser to read news and blog posts from many sites in one place. Instead of visiting each site, you subscribe to its feed. A feed is a file the site publishes so a reader like FeedCove can collect new posts automatically. FeedCove understands the three common kinds of feed: RSS, Atom, and JSON Feed.
 
@@ -33,7 +33,7 @@ The reading screen is three columns: the library, the list of stories, and the a
 - Audio playback for podcast episodes that include a sound file.
 - Video playback, including YouTube videos and X posts from a FixupX or FxTwitter feed. X videos are loaded through FeedCove so the player is allowed to fetch them. After this update, open a feed and choose Update now once so older posts pick up their videos.
 - When you add a feed, leave the name blank and FeedCove uses the feed’s own title after the first download. The add dialog also has a button that fills the name in before you subscribe. If the address is empty, or the feed has no title, FeedCove tells you why.
-- A recycle bin. Deleted stories and removed feeds sit in Trash until you empty it or restore them. Settings also has a separate button that permanently deletes every feed and folder, and the stories that came from them, but only after a second warning where you type DELETE. Your account, rules, filters, and tags are left in place.
+- A recycle bin. Deleted stories and removed feeds sit in Trash, under Saved views in the library. Trash starts collapsed. Open it to restore one item, permanently delete one item, or empty the trash. Settings also has a separate button that permanently deletes every feed and folder, and the stories that came from them, but only after a second warning where you type DELETE. Your account, rules, filters, and tags are left in place.
 - Seven built-in color themes: Harbor, Slate, Midnight, Abyss, Crimson, Iris, and Dusk. They use blues, grays, black, red, and blue-purple. There is no yellow or orange theme. There is also a custom theme: copy one of those as a starting point, then set your own colors. The custom colors are saved on your account.
 - A first-run setup page, notices inside the app, and a scheduled update job so feeds refresh even when nobody has the page open.
 - Optional public registration. The administrator can turn it off so only people they invite can join.

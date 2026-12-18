@@ -298,6 +298,7 @@ async function boot() {
     adopt(data);
     renderApp();
     await loadArticles(false, true);
+    scheduleDue(2000);
   } catch (err) {
     document.getElementById("app").replaceChildren(h("div", { class: "boot" }, [
       h("h1", {}, ["FeedCove could not open"]),
@@ -536,6 +537,51 @@ function renderChrome() {
   if (win) win.classList.toggle("layout-inline", state.mode === "inline");
 }
 
+function feedsInside(id) {
+  let n = state.feeds.filter((f) => f.folder_id === id).length;
+  for (const child of state.folders) if (child.parent_id === id) n += feedsInside(child.id);
+  return n;
+}
+function folderMenu(folder) {
+  const form = h("form", { onsubmit: rename }, [
+    field("Name", h("input", { name: "name", value: folder.name, required: true })),
+    h("div", { class: "row" }, [
+      h("button", { class: "btn", type: "submit" }, ["Save"]),
+      h("button", { class: "btn danger", type: "button", onclick: () => removeFolder(folder) }, ["Delete folder"]),
+    ]),
+  ]);
+  modal(folder.name, form);
+  async function rename(e) {
+    e.preventDefault();
+    try {
+      await api("PATCH", "/api/folders/" + folder.id, { name: new FormData(form).get("name") });
+      closeModal();
+      await reload();
+    } catch (err) { toast(err.message, true); }
+  }
+}
+async function removeFolder(folder) {
+  const feeds = feedsInside(folder.id);
+  const kids = state.folders.filter((f) => f.parent_id === folder.id).length;
+  const parent = folder.parent_id
+    ? (state.folders.find((f) => f.id === folder.parent_id)?.name || "the folder above")
+    : "the top of the library";
+  let text = "Delete the empty folder “" + folder.name + "”?";
+  if (feeds || kids) {
+    const bits = [];
+    if (feeds) bits.push(feeds + (feeds === 1 ? " feed" : " feeds"));
+    if (kids) bits.push(kids + (kids === 1 ? " folder inside it" : " folders inside it"));
+    text = "“" + folder.name + "” contains " + bits.join(" and ") + ". The folder will be removed. Feeds and folders inside it are not deleted. They move up into " + parent + ".";
+  }
+  if (!await confirmBox("Delete folder", text, "Delete folder")) return;
+  try {
+    await api("DELETE", "/api/folders/" + folder.id);
+    closeModal();
+    await reload();
+    if (state.view.kind === "folder" && state.view.folder_id === folder.id) openView({ kind: "unread" });
+    toast("Folder deleted.");
+  } catch (err) { toast(err.message, true); }
+}
 function folderBlock(folder) {
   const open = !state.collapsed[folder.id];
   const kids = h("div", { class: "kids", hidden: open ? null : "" });
@@ -556,6 +602,7 @@ function folderBlock(folder) {
     icon("folder"),
     h("span", { class: "folder-name" }, [folder.name]),
     h("span", { class: "count" }, [folderUnread(folder.id) ? String(folderUnread(folder.id)) : ""]),
+    h("button", { class: "icon-btn", "aria-label": "Folder options", title: "Folder options", onclick: (e) => { e.stopPropagation(); folderMenu(folder); } }, [icon("more")]),
     grip("folder", folder.id),
   ]);
   return h("div", { class: "branch" }, [row, kids]);
@@ -1039,15 +1086,59 @@ async function reload() {
   if (repaintSettings) repaintSettings();
 }
 async function refreshDue() {
-  toast("Checking for new stories…");
+  if (state.refreshing) return;
+  clearTimeout(dueTimer);
+  state.refreshing = true;
+  let added = 0;
+  let checked = 0;
   try {
-    const data = await api("POST", "/api/feeds/refresh", { due_only: false });
-    applyCountsLocal(data);
-    await reload();
-    await loadArticles(false, false);
-    toast("Updated " + (data.feeds || 0) + " feeds, " + (data.added || 0) + " new stories.");
-  } catch (err) { toast(err.message, true); }
+    toast("Checking for new stories…");
+    for (;;) {
+      const data = await api("POST", "/api/feeds/refresh", { due_only: true });
+      added += data.added || 0;
+      checked += data.feeds || 0;
+      applyCountsLocal(data);
+      if (!data.remaining) break;
+      if (checked > 500) break;
+    }
+    if (added) await loadArticles(false, false);
+    renderChrome();
+    toast(checked ? ("Checked " + checked + " feeds, " + added + " new stories.") : "Nothing is due for a check yet.");
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    state.refreshing = false;
+    scheduleDue(45000);
+  }
 }
+let dueTimer = null;
+function scheduleDue(ms) {
+  clearTimeout(dueTimer);
+  dueTimer = setTimeout(runDue, ms);
+}
+async function runDue() {
+  if (!state.user || state.refreshing || document.hidden) {
+    scheduleDue(20000);
+    return;
+  }
+  state.refreshing = true;
+  try {
+    const data = await api("POST", "/api/feeds/refresh", { due_only: true });
+    if ((data.added || 0) > 0) {
+      applyCountsLocal(data);
+      await loadArticles(false, false);
+      toast(data.added + (data.added === 1 ? " new story." : " new stories."));
+    }
+    scheduleDue((data.remaining || 0) > 0 ? 1500 : 45000);
+  } catch {
+    scheduleDue(60000);
+  } finally {
+    state.refreshing = false;
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state.user) scheduleDue(800);
+});
 async function signOut() {
   try {
     await api("POST", "/api/logout");
@@ -1432,7 +1523,7 @@ function paneOpml() {
         toast("Imported " + data.imported_feeds + " feeds.");
       } catch (err) { toast(err.message, true); }
     } })),
-    h("p", { class: "hint" }, ["FeedCove downloads the first few new feeds right away. Use Update in the sidebar for the rest. Each feed can also have its own schedule from the ••• menu."]),
+    h("p", { class: "hint" }, ["FeedCove saves the list, then checks new feeds on its own using each feed’s interval. The default interval is in Settings."]),
     h("div", { class: "cardish" }, [
       h("h3", {}, ["Delete every feed and folder"]),
       h("p", { class: "hint" }, ["This removes your whole library: every folder, every feed, and the stories that came from them, including anything already in the trash. Your account, rules, filters, and tags stay. Nothing is deleted until you confirm on the next screen."]),
@@ -1677,7 +1768,7 @@ function cronHelp(key) {
   const fileLine = "*/15 * * * * php /path/to/feedcove/bin/cron.php";
   const webLine = '*/15 * * * * curl -fsS "' + url + '"';
   return h("div", { id: "cron-help" }, [
-    h("p", { class: "hint" }, ["FeedCove does not keep checking feeds by itself. While someone has the site open it only looks at a few feeds. To bring in new stories when nobody is reading, run one of the two jobs below about every 15 minutes. You only need one."]),
+    h("p", { class: "hint" }, ["While FeedCove is open it checks feeds on its own, using each feed’s interval or the default above. A schedule is only needed if you want new stories collected while nobody has the site open. You only need one of the two jobs below, about every 15 minutes."]),
     h("h4", {}, ["Option 1. A command on the server"]),
     h("p", { class: "hint" }, ["Use this when you can schedule a command on the same computer that stores FeedCove. Replace /path/to/feedcove with the folder that contains the bin folder and config.php. The account that runs the command must be allowed to read config.php and to write the data folder."]),
     h("p", { class: "tiny" }, ["Try it once, from that folder’s parent, to see that it works:"]),

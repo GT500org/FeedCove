@@ -25,6 +25,18 @@ final class Api
             throw new CoveException('That page does not exist.', 404);
         } catch (CoveException $e) {
             cove_out(['error' => $e->getMessage()], $e->status);
+        } catch (PDOException $e) {
+            cove_log($e::class . ' ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+            $low = strtolower($e->getMessage());
+            $msg = 'FeedCove could not save to the database.';
+            if (str_contains($low, 'readonly') || str_contains($low, 'unable to open') || str_contains($low, 'permission denied')) {
+                $msg = 'FeedCove can read the database but cannot save. The account that runs PHP must be allowed to write the database file and the folder it sits in.';
+            } elseif (str_contains($low, 'locked') || str_contains($low, 'busy')) {
+                $msg = 'The database was busy. Wait a moment and try again.';
+            } elseif (str_contains($low, 'no active transaction')) {
+                $msg = 'The database save did not finish. Reload the page and try again.';
+            }
+            cove_out(['error' => $msg], 400);
         } catch (Throwable $e) {
             cove_log($e::class . ' ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
             $payload = ['error' => 'Something went wrong on the server.'];
@@ -80,7 +92,7 @@ final class Api
         if ($method === 'POST' && $path === '/api/feeds/refresh') {
             $body = cove_json_body();
             $due = !empty($body['due_only']);
-            $res = Feeds::refreshUser((int)$this->user['id'], 6, $due);
+            $res = Feeds::refreshUser((int)$this->user['id'], 3, $due);
             cove_out($res + Feeds::counts((int)$this->user['id']));
         }
         if ($method === 'PATCH' && preg_match('#^/api/feeds/(\d+)$#', $path, $m)) {
@@ -826,6 +838,7 @@ final class Api
         $uid = (int)$this->user['id'];
         cove_db()->exec('UPDATE folders SET parent_id = :p WHERE parent_id = :id AND user_id = :u', ['p' => $parent, 'id' => $id, 'u' => $uid]);
         cove_db()->exec('UPDATE feeds SET folder_id = :p WHERE folder_id = :id AND user_id = :u', ['p' => $parent, 'id' => $id, 'u' => $uid]);
+        cove_db()->exec('UPDATE saved_searches SET folder_id = NULL WHERE folder_id = :id AND user_id = :u', ['id' => $id, 'u' => $uid]);
         cove_db()->delete('folders', ['id' => $id]);
         cove_out(['ok' => true]);
     }

@@ -220,18 +220,36 @@ final class Database
         beginning:
         try {
             if ($this->driver === 'sqlite') {
+                // Run BEGIN ourselves. PDO::commit() only works if PDO started
+                // the transaction, and older PHP builds do not notice this
+                // statement, so commit() throws "There is no active transaction"
+                // and the save is thrown away.
                 $this->pdo->exec('BEGIN IMMEDIATE');
-            } else {
-                $this->pdo->beginTransaction();
+                try {
+                    $result = $fn($this);
+                    $this->pdo->exec('COMMIT');
+                } catch (Throwable $e) {
+                    try {
+                        $this->pdo->exec('ROLLBACK');
+                    } catch (Throwable) {
+                    }
+                    throw $e;
+                }
+                return $result;
             }
-            $result = $fn($this);
-            $this->pdo->commit();
+            $this->pdo->beginTransaction();
+            try {
+                $result = $fn($this);
+                $this->pdo->commit();
+            } catch (Throwable $e) {
+                if ($this->pdo->inTransaction()) {
+                    $this->pdo->rollBack();
+                }
+                throw $e;
+            }
             return $result;
         } catch (Throwable $e) {
-            if ($this->pdo->inTransaction()) {
-                $this->pdo->rollBack();
-            }
-            $busy = $this->driver === 'sqlite' && str_contains(strtolower($e->getMessage()), 'locked');
+            $busy = $this->driver === 'sqlite' && (str_contains(strtolower($e->getMessage()), 'locked') || str_contains(strtolower($e->getMessage()), 'busy'));
             if ($busy && $attempt < 5) {
                 $attempt++;
                 usleep(120000 * $attempt);

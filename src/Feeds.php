@@ -1154,12 +1154,7 @@ final class Feeds
             }
         };
         $walk($body, null, 0);
-        $refreshed = 0;
-        foreach (array_slice($newIds, 0, 3) as $id) {
-            self::refreshFeed($userId, $id, true);
-            $refreshed++;
-        }
-        return ['feeds' => $createdFeeds, 'folders' => $createdFolders, 'refreshed' => $refreshed];
+        return ['feeds' => $createdFeeds, 'folders' => $createdFolders, 'refreshed' => 0];
     }
 
     public static function counts(int $userId): array

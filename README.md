@@ -1,6 +1,6 @@
 # FeedCove
 
-Version 1.0.2
+Version 1.0.3
 
 FeedCove is a web page you open in a browser to read news and blog posts from many sites in one place. Instead of visiting each site, you subscribe to its feed. A feed is a file the site publishes so a reader like FeedCove can collect new posts automatically. FeedCove understands the three common kinds of feed: RSS, Atom, and JSON Feed.
 
@@ -72,7 +72,7 @@ These steps assume you can copy files onto the server and point a website at a f
 4. Set up NGINX or Apache using the section below, then open the site in a browser.
 5. The first page is the setup wizard. Pick a database, then create the administrator account. That first account is the only one that can manage other people.
 6. Sign in, click the plus button, and paste a feed address. You can also import an OPML file from Settings if you are moving from another reader.
-7. Set up the scheduled update in the “Keeping feeds up to date” section so new stories arrive even when the site is idle.
+7. A schedule is optional. FeedCove checks feeds while the site is open. Add one from “Keeping feeds up to date” only if you want updates while nobody is reading.
 
 If you only want to try FeedCove on the same computer you are sitting at, before you set up a real web server, you can start PHP’s tiny built-in server from the FeedCove folder:
 
@@ -202,7 +202,7 @@ Back up the SQLite file while the site is quiet, or use SQLite’s own `.backup`
 
 ## Keeping feeds up to date
 
-FeedCove does not sit in the background. While someone has the site open it only checks a few feeds, so the page stays quick. New stories will stall if nobody visits, unless you add one scheduled job. You only need one of the two below. Every 15 minutes is a good pace. You can also set a slower pace per feed inside FeedCove. The site-wide default, and each feed’s own interval, live in Settings.
+FeedCove checks feeds while you have it open. Each feed uses its own interval, or the site-wide default (60 minutes until you change it in Settings). You do not need a schedule for ordinary reading. Add one only if you want new stories collected while nobody has the site open, for example so a rule can email you overnight. You only need one of the two below. Every 15 minutes is a good pace.
 
 The exact lines, with your secret key already filled in, are on the Administration page inside Settings. What follows is the same idea, so you can read it before you sign in.
 
